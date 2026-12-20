@@ -72,6 +72,14 @@ class RecipientMatcher {
     final tokensB = _coreTokens(b);
     if (tokensA.isEmpty || tokensB.isEmpty) return false;
 
+    // Bindestrich-/Zusammenschreibung ausgleichen
+    // (z. B. "CSS Kranken-Versicherung AG" vs. "CSS Krankenversicherung AG")
+    final compactA = tokensA.join();
+    final compactB = tokensB.join();
+    if (compactA == compactB && compactA.length >= 4) {
+      return true;
+    }
+
     final intersection = tokensA.intersection(tokensB);
     if (intersection.isEmpty) {
       // Prüfe starke Teilwort-Übereinstimmung (z. B. "swisscom" in "swisscomtel")

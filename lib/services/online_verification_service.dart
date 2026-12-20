@@ -126,6 +126,41 @@ class OnlineVerificationService {
         lower.contains('po box');
   }
 
+  /// Entfernt einen allfälligen Postfach-Zusatz, um bei kombinierten Angaben
+  /// (z. B. «Tribschenstrasse 21, Postfach 2568») die physische Strasse zu extrahieren.
+  static String stripPostfachSegment(String street) {
+    var s = street;
+    s = s.replaceAll(
+      RegExp(
+        r'(?:^|[,;/\-]\s*|\s+)(?:postfach|case\s+postale|casella\s+postale|p\.?\s*o\.?\s*box)\b[^,;/]*',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    s = s.replaceAll(RegExp(r'^[,;/\-\s]+|[,;/\-\s]+$'), '');
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// Extrahiert eine 4-stellige Schweizer PLZ aus einem Text (z. B. aus einem geo.admin-Label).
+  static String? _extractSwissPostalCode(String text) {
+    final match = RegExp(r'\b([1-9]\d{3})\b').firstMatch(text);
+    return match?.group(1);
+  }
+
+  /// Prüft, ob zwei 4-stellige Schweizer PLZ im selben Postkreis liegen
+  /// (z. B. 6002 Postfach/Grosskunden Luzern vs. 6005 Gebäude Luzern,
+  /// 8021/8098 vs. 8001 Zürich, 3001/3050 vs. 3006 Bern, 4002 vs. 4051 Basel).
+  static bool _isSameSwissPostalArea(String invPostal, String regPostal) {
+    if (invPostal.length != 4 || regPostal.length != 4) return false;
+    return invPostal.substring(0, 2) == regPostal.substring(0, 2);
+  }
+
+  /// Extrahiert eine Hausnummer (inkl. Buchstabenzusatz wie 21a) aus einer Strassenzeile.
+  static String? _extractHouseNumber(String street) {
+    final match = RegExp(r'\b(\d+[a-zA-Z]?)\b').firstMatch(street);
+    return match?.group(1)?.toLowerCase();
+  }
+
   /// Prüft die Adresse im amtlichen Schweizer Adressregister (swisstopo / geo.admin.ch)
   /// und zeigt transparent Suchbegriff und gefundene Register-Einträge an.
   Future<AddressCheckFinding?> _checkSwissAddress({
@@ -137,11 +172,13 @@ class OnlineVerificationService {
     final trimmedPostal = postalCode.trim();
     final trimmedCity = city.trim();
 
-    final postfach = isPostfachAddress(trimmedStreet);
+    final hasPostfach = isPostfachAddress(trimmedStreet);
+    final physicalStreet =
+        hasPostfach ? stripPostfachSegment(trimmedStreet) : trimmedStreet;
 
-    // Bei Postfach-Adressen (oder fehlender Strasse): Gebäude-Adressverzeichnis kennt keine Postfächer!
+    // Bei reinen Postfach-Adressen (oder fehlender Strasse): Gebäude-Adressverzeichnis kennt keine Postfächer!
     // Statt falsch "nicht gefunden" zu melden, prüfen wir PLZ/Ortschaft.
-    if (postfach || trimmedStreet.isEmpty) {
+    if (physicalStreet.isEmpty) {
       final placeQuery =
           [trimmedPostal, trimmedCity].where((s) => s.isNotEmpty).join(' ');
       if (placeQuery.isEmpty) {
@@ -156,8 +193,8 @@ class OnlineVerificationService {
         origins: 'zipcode,gg25',
       );
 
-      // Postfach-PLZ (z. B. 3001 Bern, 8021 Zürich) sind in swisstopo zipcode oft nicht als Fläche enthalten;
-      // deshalb Fallback auf Ortsname in Gemeinden (gg25).
+      // Postfach-PLZ (z. B. 6002 Luzern, 3001 Bern, 8021 Zürich) sind in swisstopo zipcode oft
+      // nicht als Fläche enthalten; deshalb Fallback auf Ortsname in Gemeinden (gg25).
       List<String> effectiveLabels = labels.labels;
       String effectiveQuery = placeQuery;
       if (effectiveLabels.isEmpty &&
@@ -174,7 +211,7 @@ class OnlineVerificationService {
       if (labels.error != null) {
         return AddressCheckFinding(
           existsInRegister: false,
-          isPostfach: postfach,
+          isPostfach: hasPostfach,
           searchQuery: placeQuery,
           errorDetail: labels.error,
           summary: 'Adressregister (geo.admin.ch) nicht erreichbar (${labels.error}).',
@@ -191,12 +228,12 @@ class OnlineVerificationService {
 
       return AddressCheckFinding(
         existsInRegister: false,
-        isPostfach: postfach,
+        isPostfach: hasPostfach,
         plzOrCityVerified: cityFound,
         searchQuery: effectiveQuery,
         matchedLabel: effectiveLabels.isNotEmpty ? effectiveLabels.first : null,
         returnedLabels: effectiveLabels.take(3).toList(),
-        summary: postfach
+        summary: hasPostfach
             ? (cityFound
                 ? 'Postfach-Adresse erkannt (Postfächer stehen nicht im Gebäude-Register). Ortschaft bestätigt: ${effectiveLabels.first}'
                 : 'Postfach-Adresse erkannt – Postfächer sind im amtlichen Gebäude-Register nicht enthalten.')
@@ -206,7 +243,7 @@ class OnlineVerificationService {
       );
     }
 
-    final normalizedStreet = normalizeSwissStreet(trimmedStreet);
+    final normalizedStreet = normalizeSwissStreet(physicalStreet);
     final query = [normalizedStreet, trimmedPostal, trimmedCity]
         .where((s) => s.isNotEmpty)
         .join(' ');
@@ -219,17 +256,26 @@ class OnlineVerificationService {
     if (geoRes.error != null) {
       return AddressCheckFinding(
         existsInRegister: false,
+        isPostfach: hasPostfach,
         searchQuery: query,
         errorDetail: geoRes.error,
         summary: 'Adressregister (geo.admin.ch) nicht erreichbar (${geoRes.error}).',
       );
     }
 
-    // Fallback: Manche Firmen-PLZ (z. B. 3050 Bern, 8098 Zürich) passen nicht zur Gebäude-PLZ.
-    // Dann suchen wir zusätzlich nach Strasse + Ort ohne PLZ!
     var effectiveQuery = query;
-    var usedWithoutPostalFallback = false;
-    if (geoRes.labels.isEmpty &&
+    var matchResult = _matchGeoAddressLabels(
+      labels: geoRes.labels,
+      normalizedStreet: normalizedStreet,
+      invoicePostal: trimmedPostal,
+      invoiceCity: trimmedCity,
+      hasPostfach: hasPostfach,
+    );
+
+    // Fallback: Falls mit Rechnungs-PLZ kein passender Treffer gefunden wurde
+    // (leer ODER nur unpassende Fuzzy-Treffer wegen Postfach-/Grosskunden-PLZ wie 6002 Luzern, 3050 Bern, 8098 Zürich),
+    // suchen wir zusätzlich gezielt nach Strasse + Ort ohne PLZ!
+    if (matchResult == null &&
         trimmedPostal.isNotEmpty &&
         trimmedCity.isNotEmpty) {
       final fallbackQuery = '$normalizedStreet $trimmedCity';
@@ -237,16 +283,26 @@ class OnlineVerificationService {
         searchText: fallbackQuery,
         origins: 'address',
       );
-      if (fallbackRes.labels.isNotEmpty) {
-        geoRes = fallbackRes;
-        effectiveQuery = fallbackQuery;
-        usedWithoutPostalFallback = true;
+      if (fallbackRes.error == null && fallbackRes.labels.isNotEmpty) {
+        final fallbackMatch = _matchGeoAddressLabels(
+          labels: fallbackRes.labels,
+          normalizedStreet: normalizedStreet,
+          invoicePostal: trimmedPostal,
+          invoiceCity: trimmedCity,
+          hasPostfach: hasPostfach,
+        );
+        if (fallbackMatch != null || geoRes.labels.isEmpty) {
+          geoRes = fallbackRes;
+          effectiveQuery = fallbackQuery;
+          matchResult = fallbackMatch;
+        }
       }
     }
 
     if (geoRes.labels.isEmpty) {
       return AddressCheckFinding(
         existsInRegister: false,
+        isPostfach: hasPostfach,
         searchQuery: effectiveQuery,
         returnedLabels: const [],
         summary:
@@ -254,38 +310,30 @@ class OnlineVerificationService {
       );
     }
 
-    final normPostal = trimmedPostal;
-    final normCity = RecipientMatcher.normalizeName(trimmedCity);
-    final normStreet = RecipientMatcher.normalizeName(normalizedStreet);
-    final streetTokens =
-        normStreet.split(' ').where((t) => t.length >= 3 && !RegExp(r'^\d+$').hasMatch(t)).toList();
+    if (matchResult != null) {
+      final matchedLabel = matchResult.label;
+      final regPostal = _extractSwissPostalCode(matchedLabel);
+      final summary = matchResult.postalDiffers
+          ? 'Gebäude-Adresse gefunden: $matchedLabel '
+              '(Hinweis: Rechnungs-PLZ $trimmedPostal weicht von Gebäude-PLZ '
+              '${regPostal ?? 'im Register'} ab – üblich bei Postfach- oder Grosskunden-PLZ'
+              '${trimmedCity.isNotEmpty ? ' in $trimmedCity' : ''}).'
+          : 'Adresse im amtlichen Register gefunden: $matchedLabel';
 
-    for (final label in geoRes.labels) {
-      final normLabel = RecipientMatcher.normalizeName(label);
-      final postalOk = usedWithoutPostalFallback ||
-          normPostal.isEmpty ||
-          label.contains(normPostal);
-      final cityOk = normCity.isEmpty || normLabel.contains(normCity);
-      final streetOk = streetTokens.isEmpty ||
-          streetTokens.any((tok) => normLabel.contains(tok));
-
-      if (postalOk && cityOk && streetOk) {
-        final suffix = usedWithoutPostalFallback
-            ? ' (Hinweis: Firmen-/Postfach-PLZ $trimmedPostal weicht von Gebäude-PLZ ab)'
-            : '';
-        return AddressCheckFinding(
-          existsInRegister: true,
-          plzOrCityVerified: true,
-          searchQuery: effectiveQuery,
-          matchedLabel: label,
-          returnedLabels: geoRes.labels.take(3).toList(),
-          summary: 'Adresse im amtlichen Register gefunden: $label$suffix',
-        );
-      }
+      return AddressCheckFinding(
+        existsInRegister: true,
+        isPostfach: hasPostfach,
+        plzOrCityVerified: true,
+        searchQuery: effectiveQuery,
+        matchedLabel: matchedLabel,
+        returnedLabels: geoRes.labels.take(3).toList(),
+        summary: summary,
+      );
     }
 
     return AddressCheckFinding(
       existsInRegister: false,
+      isPostfach: hasPostfach,
       searchQuery: effectiveQuery,
       matchedLabel: geoRes.labels.first,
       returnedLabels: geoRes.labels.take(3).toList(),
@@ -293,6 +341,59 @@ class OnlineVerificationService {
           'Keine exakte Übereinstimmung mit «$effectiveQuery». '
           'Siehe gefundene Register-Einträge unten.',
     );
+  }
+
+  /// Sucht in den geo.admin.ch-Treffern zuerst nach einem exakten Treffer (inkl. PLZ)
+  /// und akzeptiert danach auch Gebäude-Treffer mit abweichender Postfach-/Grosskunden-PLZ
+  /// derselben Ortschaft/Postregion (z. B. 6002 Luzern vs. 6005 Luzern).
+  ({String label, bool postalDiffers})? _matchGeoAddressLabels({
+    required List<String> labels,
+    required String normalizedStreet,
+    required String invoicePostal,
+    required String invoiceCity,
+    required bool hasPostfach,
+  }) {
+    if (labels.isEmpty) return null;
+
+    final normCity = RecipientMatcher.normalizeName(invoiceCity);
+    final normStreet = RecipientMatcher.normalizeName(normalizedStreet);
+    final streetTokens = normStreet
+        .split(' ')
+        .where((t) => t.length >= 3 && !RegExp(r'^\d+$').hasMatch(t))
+        .toList();
+    final houseNumber = _extractHouseNumber(normalizedStreet);
+
+    ({String label, bool postalDiffers})? postalAreaCandidate;
+
+    for (final label in labels) {
+      final normLabel = RecipientMatcher.normalizeName(label);
+      final cityOk = normCity.isEmpty || normLabel.contains(normCity);
+      final streetOk = streetTokens.isEmpty ||
+          streetTokens.any((tok) => normLabel.contains(tok));
+      final houseNumberOk = houseNumber == null ||
+          RegExp(r'\b' + RegExp.escape(houseNumber) + r'\b')
+              .hasMatch(normLabel);
+
+      if (!cityOk || !streetOk || !houseNumberOk) continue;
+
+      final exactPostalOk =
+          invoicePostal.isEmpty || label.contains(invoicePostal);
+      if (exactPostalOk) {
+        return (label: label, postalDiffers: false);
+      }
+
+      // Gebäude-Adresse in derselben Stadt stimmt (Strasse + Hausnummer + Ort),
+      // aber PLZ weicht ab -> typisch für Schweizer Postfach-/Grosskunden-PLZ
+      // (z. B. CSS: Tribschenstrasse 21, 6002 Luzern vs. Gebäude 6005 Luzern).
+      final regPostal = _extractSwissPostalCode(label);
+      final sameArea = regPostal == null ||
+          _isSameSwissPostalArea(invoicePostal, regPostal);
+      if (normCity.isNotEmpty && (sameArea || hasPostfach)) {
+        postalAreaCandidate ??= (label: label, postalDiffers: true);
+      }
+    }
+
+    return postalAreaCandidate;
   }
 
   Future<({List<String> labels, String? error})> _queryGeoAdmin({
@@ -354,18 +455,42 @@ class OnlineVerificationService {
     if (cleanName.isEmpty) return null;
 
     var searchQuery = cleanName;
-    var searchRes = await _searchZefixRaw(searchQuery);
+    var searchRes = await _searchZefixRaw(searchQuery, maxEntries: 20);
 
-    // Fallback: Falls voller Name (z. B. mit Zusatz/Abteilung/Bindestrich) 0 Treffer liefert,
+    // Fallback 1: Falls voller Name (z. B. mit Zusatz/Abteilung/Klammern) 0 Treffer liefert,
     // mit den ersten 2 aussagekräftigen Kernwörtern erneut suchen.
     if (searchRes.error == null && searchRes.rawFirms.isEmpty) {
-      final fallbackQuery = _buildZefixFallbackQuery(cleanName);
+      final fallbackQuery = _buildZefixFallbackQuery(cleanName, maxWords: 2);
       if (fallbackQuery != null &&
           fallbackQuery.toLowerCase() != cleanName.toLowerCase()) {
-        final fallbackRes = await _searchZefixRaw(fallbackQuery);
+        final fallbackRes = await _searchZefixRaw(
+          fallbackQuery,
+          activeOnly: true,
+          maxEntries: 30,
+        );
         if (fallbackRes.error == null && fallbackRes.rawFirms.isNotEmpty) {
           searchRes = fallbackRes;
           searchQuery = fallbackQuery;
+        }
+      }
+    }
+
+    // Fallback 2: Falls Bindestrich-/Zusammenschreibung abweicht
+    // (z. B. «CSS Krankenversicherung» vs. «CSS Kranken-Versicherung AG»),
+    // mit dem ersten markanten Markenwort + höherem Limit suchen.
+    if (searchRes.error == null && searchRes.rawFirms.isEmpty) {
+      final singleWordQuery = _buildZefixFallbackQuery(cleanName, maxWords: 1);
+      if (singleWordQuery != null &&
+          singleWordQuery.length >= 3 &&
+          singleWordQuery.toLowerCase() != searchQuery.toLowerCase()) {
+        final fallbackRes = await _searchZefixRaw(
+          singleWordQuery,
+          activeOnly: true,
+          maxEntries: 50,
+        );
+        if (fallbackRes.error == null && fallbackRes.rawFirms.isNotEmpty) {
+          searchRes = fallbackRes;
+          searchQuery = singleWordQuery;
         }
       }
     }
@@ -482,7 +607,11 @@ class OnlineVerificationService {
   }
 
   Future<({List<Map<String, dynamic>> rawFirms, String? error})>
-      _searchZefixRaw(String query) async {
+      _searchZefixRaw(
+    String query, {
+    bool activeOnly = false,
+    int maxEntries = 15,
+  }) async {
     final uri = Uri.https('www.zefix.ch', '/ZefixREST/api/v1/firm/search.json');
     try {
       final response = await _client
@@ -495,14 +624,34 @@ class OnlineVerificationService {
             body: jsonEncode({
               'name': query,
               'languageKey': 'de',
-              'activeOnly': false,
-              'maxEntries': 15,
+              'activeOnly': activeOnly,
+              'maxEntries': maxEntries,
               'offset': 0,
             }),
           )
           .timeout(_timeout);
 
       if (response.statusCode != 200) {
+        // WICHTIG: ZEFIX liefert bei 0 Treffern keinen HTTP-200 mit leerer Liste,
+        // sondern HTTP 400/404 mit JSON {"error": {"code": "API.ZFR.SEARCH.NORESULT"}}!
+        // Das ist KEIN technischer Fehler, sondern ein reguläres "0 Treffer" -> Fallback ermöglichen!
+        try {
+          final errJson = jsonDecode(response.body);
+          if (errJson is Map<String, dynamic>) {
+            final errObj = errJson['error'];
+            final code =
+                errObj is Map<String, dynamic> ? '${errObj['code'] ?? ''}' : '';
+            if (code.toUpperCase().contains('NORESULT')) {
+              return (
+                rawFirms: const <Map<String, dynamic>>[],
+                error: null,
+              );
+            }
+          }
+        } catch (_) {
+          // Kein JSON-Fehlerobjekt -> unten als regulären HTTP-Fehler melden
+        }
+
         return (
           rawFirms: const <Map<String, dynamic>>[],
           error: 'HTTP ${response.statusCode}',
@@ -640,11 +789,25 @@ class OnlineVerificationService {
     var score = 0;
     final normQ = RecipientMatcher.normalizeName(queryName);
     final normC = RecipientMatcher.normalizeName(candidate.name);
+    final compactQ = normQ.replaceAll(' ', '');
+    final compactC = normC.replaceAll(' ', '');
 
     if (normQ == normC) {
-      score += 100;
+      score += 120;
+    } else if (compactQ.isNotEmpty && compactQ == compactC) {
+      // Exakter Treffer bis auf Bindestrich-/Leerzeichen-Unterschied
+      // (z. B. "CSS Krankenversicherung AG" vs. "CSS Kranken-Versicherung AG")
+      score += 110;
     } else if (RecipientMatcher.namesLikelyMatch(queryName, candidate.name)) {
       score += 60;
+      // Feinbewertung nach gemeinsamen Zeichen/Wörtern, damit bei Konzernen
+      // (z. B. CSS Holding AG vs. CSS Kranken-Versicherung AG) der spezifischere Name gewinnt
+      final qWords = normQ.split(' ').where((w) => w.length >= 3).toSet();
+      final cWords = normC.split(' ').where((w) => w.length >= 3).toSet();
+      score += qWords.intersection(cWords).length * 10;
+      if (compactC.contains(compactQ) || compactQ.contains(compactC)) {
+        score += 15;
+      }
     }
     if (candidate.isActive) score += 25;
     final normCity = RecipientMatcher.normalizeName(queryCity);
@@ -657,7 +820,7 @@ class OnlineVerificationService {
     return score;
   }
 
-  String? _buildZefixFallbackQuery(String rawName) {
+  String? _buildZefixFallbackQuery(String rawName, {int maxWords = 2}) {
     // Klammern & Zusätze wie "(Schweiz)" oder nach Komma entfernen, dann Kernwörter nehmen
     final withoutParens = rawName.replaceAll(RegExp(r'\([^)]*\)'), ' ');
     final beforeComma = withoutParens.split(',').first;
@@ -674,7 +837,7 @@ class OnlineVerificationService {
     if (cleaned.length < 3) return null;
     final words = cleaned.split(' ').where((w) => w.length >= 2).toList();
     if (words.isEmpty) return null;
-    return words.take(2).join(' ');
+    return words.take(maxWords).join(' ');
   }
 
   bool? _compareInvoiceWithRegisteredAddress({
@@ -690,8 +853,12 @@ class OnlineVerificationService {
     final invCity = RecipientMatcher.normalizeName(invoiceCity);
     final regCity = RecipientMatcher.normalizeName(candidate.registeredCity);
 
-    final invStreet =
-        RecipientMatcher.normalizeName(normalizeSwissStreet(invoiceStreet));
+    final physicalInvoiceStreet = isPostfachAddress(invoiceStreet)
+        ? stripPostfachSegment(invoiceStreet)
+        : invoiceStreet.trim();
+    final invStreet = RecipientMatcher.normalizeName(
+      normalizeSwissStreet(physicalInvoiceStreet),
+    );
     final regStreet = RecipientMatcher.normalizeName(
       normalizeSwissStreet(candidate.registeredStreet),
     );
@@ -701,13 +868,12 @@ class OnlineVerificationService {
         (invCity.contains(regCity) || regCity.contains(invCity));
     final zipOk = invZip.isNotEmpty && regZip.isNotEmpty && invZip == regZip;
 
-    if (invStreet.isNotEmpty &&
-        regStreet.isNotEmpty &&
-        !isPostfachAddress(invoiceStreet)) {
+    if (invStreet.isNotEmpty && regStreet.isNotEmpty) {
       final invWord = invStreet
           .split(' ')
           .firstWhere((w) => w.length >= 3, orElse: () => invStreet);
-      final streetOk = regStreet.contains(invWord) || invStreet.contains(regStreet);
+      final streetOk =
+          regStreet.contains(invWord) || invStreet.contains(regStreet);
       return streetOk && (zipOk || cityOk);
     }
 
