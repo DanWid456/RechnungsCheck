@@ -326,8 +326,8 @@ class _HistoryCard extends StatelessWidget {
                     const _HistoryStatusPill(
                       label: 'Offen',
                       icon: Icons.pending_actions_rounded,
-                      fg: AppColors.infoBlue,
-                      bg: AppColors.infoBlueBg,
+                      fg: AppColors.warningAmber,
+                      bg: AppColors.warningAmberBg,
                     ),
                   if (onDelete != null) ...[
                     const SizedBox(width: 2),

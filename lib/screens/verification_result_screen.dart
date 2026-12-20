@@ -551,8 +551,16 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
               const SizedBox(height: 12),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.verifiedGreen,
-                  foregroundColor: Colors.white,
+                  backgroundColor: AppColors.verifiedGreenBg,
+                  foregroundColor: AppColors.verifiedGreen,
+                  disabledBackgroundColor: AppColors.background,
+                  disabledForegroundColor: AppColors.textSecondary,
+                  side: BorderSide(
+                    color: _isSaving
+                        ? AppColors.border
+                        : AppColors.verifiedGreenBorder,
+                    width: 2,
+                  ),
                 ),
                 onPressed:
                     _isSaving ? null : () => _confirmKnownRecipient(matched),
@@ -672,12 +680,16 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
             const SizedBox(height: 12),
             FilledButton.icon(
               style: FilledButton.styleFrom(
-                backgroundColor: data.isIbanChecksumValid
-                    ? AppColors.verifiedGreen
-                    : AppColors.border,
-                foregroundColor: data.isIbanChecksumValid
-                    ? Colors.white
-                    : AppColors.textSecondary,
+                backgroundColor: AppColors.verifiedGreenBg,
+                foregroundColor: AppColors.verifiedGreen,
+                disabledBackgroundColor: AppColors.background,
+                disabledForegroundColor: AppColors.textSecondary,
+                side: BorderSide(
+                  color: canConfirm
+                      ? AppColors.verifiedGreenBorder
+                      : AppColors.border,
+                  width: 2,
+                ),
               ),
               onPressed: canConfirm ? _confirmAndAutoSaveNewRecipient : null,
               icon: const Icon(Icons.check_circle_outline, size: 26),
@@ -736,9 +748,9 @@ class _CompactStatusBanner extends StatelessWidget {
       VerificationStatus.newRecipient => (
           'Neuer Empfänger – bitte prüfen',
           'Vergleichen Sie Empfänger, Betrag und Bank mit Ihrer Papierrechnung.',
-          AppColors.infoBlue,
-          AppColors.infoBlueBg,
-          AppColors.infoBlueBorder,
+          AppColors.warningAmber,
+          AppColors.warningAmberBg,
+          AppColors.warningAmberBorder,
           Icons.person_search_rounded,
         ),
     };

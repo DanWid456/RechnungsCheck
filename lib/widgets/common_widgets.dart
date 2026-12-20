@@ -47,8 +47,8 @@ class StatusBadge extends StatelessWidget {
         ),
       VerificationStatus.newRecipient => (
           'Neu',
-          AppColors.infoBlue,
-          AppColors.infoBlueBg,
+          AppColors.warningAmber,
+          AppColors.warningAmberBg,
           Icons.person_search,
         ),
     };
