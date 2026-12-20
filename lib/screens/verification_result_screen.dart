@@ -27,7 +27,6 @@ class VerificationResultScreen extends StatefulWidget {
 class _VerificationResultScreenState extends State<VerificationResultScreen> {
   final TextEditingController _noteController = TextEditingController();
 
-  bool _checkedConfirm = false;
   bool _showNoteField = false;
   bool _showExtraDetails = false;
   bool _isSaving = false;
@@ -543,25 +542,20 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
                 ),
               ),
               const SizedBox(height: 10),
-              _ChecklistTile(
-                value: _checkedConfirm,
-                onChanged: (v) => setState(() => _checkedConfirm = v),
-                title:
-                    'Empfänger und Betrag (${data.formattedAmount}) stimmen mit der Rechnung überein.',
+              const _ReviewChecklistBox(
+                items: [
+                  'Name Empfänger ist korrekt?',
+                  'Betrag ist korrekt (oder plausibel)?',
+                ],
               ),
               const SizedBox(height: 12),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: _checkedConfirm
-                      ? AppColors.verifiedGreen
-                      : AppColors.border,
-                  foregroundColor: _checkedConfirm
-                      ? Colors.white
-                      : AppColors.textSecondary,
+                  backgroundColor: AppColors.verifiedGreen,
+                  foregroundColor: Colors.white,
                 ),
-                onPressed: (_checkedConfirm && !_isSaving)
-                    ? () => _confirmKnownRecipient(matched)
-                    : null,
+                onPressed:
+                    _isSaving ? null : () => _confirmKnownRecipient(matched),
                 icon: const Icon(Icons.check_circle_outline, size: 26),
                 label: const Text('Rechnung bestätigen'),
               ),
@@ -609,9 +603,8 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
       );
     }
 
-    // FALL D: NEUER EMPFÄNGER -> Kompakt mit 1 klarem Häkchen + optionaler Notiz
-    final canConfirm =
-        _checkedConfirm && data.isIbanChecksumValid && !_isSaving;
+    // FALL D: NEUER EMPFÄNGER -> Checkliste ohne Pflicht-Häkchen + optionale Notiz + direkt grüner Button
+    final canConfirm = data.isIbanChecksumValid && !_isSaving;
 
     return Card(
       child: Padding(
@@ -620,7 +613,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Prüfen & Bestätigen',
+              'Prüfen und Bestätigen',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
@@ -628,13 +621,14 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            _ChecklistTile(
-              value: _checkedConfirm,
-              onChanged: (v) => setState(() => _checkedConfirm = v),
-              title:
-                  'Empfänger, Betrag (${data.formattedAmount}) und Bank (${_bankInfo.displayName}) stimmen mit meiner Rechnung überein.',
+            const _ReviewChecklistBox(
+              items: [
+                'Name Empfänger ist korrekt?',
+                'Bankangaben sind plausibel?',
+                'Betrag ist korrekt (oder plausibel)?',
+              ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             InkWell(
               borderRadius: BorderRadius.circular(8),
               onTap: () => setState(() => _showNoteField = !_showNoteField),
@@ -678,10 +672,12 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
             const SizedBox(height: 12),
             FilledButton.icon(
               style: FilledButton.styleFrom(
-                backgroundColor:
-                    canConfirm ? AppColors.verifiedGreen : AppColors.border,
-                foregroundColor:
-                    canConfirm ? Colors.white : AppColors.textSecondary,
+                backgroundColor: data.isIbanChecksumValid
+                    ? AppColors.verifiedGreen
+                    : AppColors.border,
+                foregroundColor: data.isIbanChecksumValid
+                    ? Colors.white
+                    : AppColors.textSecondary,
               ),
               onPressed: canConfirm ? _confirmAndAutoSaveNewRecipient : null,
               icon: const Icon(Icons.check_circle_outline, size: 26),
@@ -689,9 +685,9 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              canConfirm
+              data.isIbanChecksumValid
                   ? 'Wird beim Bestätigen automatisch lokal im Adressbuch gemerkt (jederzeit löschbar).'
-                  : 'Bitte oben das Häkchen setzen, um die Rechnung zu bestätigen und im Adressbuch zu merken.',
+                  : 'Die IBAN-Prüfziffer ist ungültig – diese Rechnung kann nicht als geprüft gespeichert werden.',
               style: const TextStyle(
                 fontSize: 13,
                 color: AppColors.textSecondary,
@@ -1308,54 +1304,57 @@ class _CompactTag extends StatelessWidget {
   }
 }
 
-class _ChecklistTile extends StatelessWidget {
-  const _ChecklistTile({
-    required this.value,
-    required this.onChanged,
-    required this.title,
-  });
+class _ReviewChecklistBox extends StatelessWidget {
+  const _ReviewChecklistBox({required this.items});
 
-  final bool value;
-  final ValueChanged<bool> onChanged;
-  final String title;
+  final List<String> items;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () => onChanged(!value),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        decoration: BoxDecoration(
-          color: value ? AppColors.verifiedGreenBg : AppColors.background,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: value ? AppColors.verifiedGreenBorder : AppColors.border,
-            width: 1.6,
-          ),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFD600).withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFFD99B00),
+          width: 2,
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Checkbox(
-              value: value,
-              onChanged: (v) => onChanged(v ?? false),
-              activeColor: AppColors.verifiedGreen,
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textPrimary,
-                  height: 1.3,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  margin: const EdgeInsets.only(top: 7),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFB57C00),
+                    shape: BoxShape.circle,
+                  ),
                 ),
-              ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    items[i],
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              ],
             ),
+            if (i < items.length - 1) const SizedBox(height: 8),
           ],
-        ),
+        ],
       ),
     );
   }

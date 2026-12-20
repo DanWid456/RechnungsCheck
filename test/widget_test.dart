@@ -62,24 +62,26 @@ void main() {
     // Bank-Info aus dem Offline-Verzeichnis ist sichtbar!
     expect(find.textContaining('KONTONUMMER (IBAN) & EMPFÄNGERBANK'), findsOneWidget);
 
-    // Jetzt kompakt mit 1 Häkchen bestätigen -> speichert automatisch lokal im Adressbuch
+    // Prüfen und Bestätigen: Gelbe Checkliste ohne Pflicht-Häkchen, direkt grüner Bestätigen-Button
     final resultScrollable = find
         .descendant(
           of: find.byType(ListView),
           matching: find.byType(Scrollable),
         )
         .first;
-    final check = find.textContaining('Empfänger, Betrag (CHF 89.90) und Bank');
-    await tester.scrollUntilVisible(check, 300, scrollable: resultScrollable);
-    await tester.tap(check);
-    await tester.pumpAndSettle();
-
     final confirmBtn = find.text('Rechnung bestätigen');
     await tester.scrollUntilVisible(
       confirmBtn,
       300,
       scrollable: resultScrollable,
     );
+    await tester.ensureVisible(confirmBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('Prüfen und Bestätigen'), findsOneWidget);
+    expect(find.text('Name Empfänger ist korrekt?'), findsOneWidget);
+    expect(find.text('Bankangaben sind plausibel?'), findsOneWidget);
+    expect(find.text('Betrag ist korrekt (oder plausibel)?'), findsOneWidget);
+    expect(find.byType(Checkbox), findsNothing);
     await tester.tap(confirmBtn);
     await tester.pumpAndSettle();
 
