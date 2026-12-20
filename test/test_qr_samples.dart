@@ -1,23 +1,17 @@
-class DemoQrSample {
-  const DemoQrSample({
+class TestQrSample {
+  const TestQrSample({
     required this.title,
-    required this.subtitle,
-    required this.badge,
     required this.payload,
   });
 
   final String title;
-  final String subtitle;
-  final String badge;
   final String payload;
 }
 
-class DemoQrSamples {
-  static const List<DemoQrSample> samples = [
-    DemoQrSample(
+class TestQrSamples {
+  static const List<TestQrSample> samples = [
+    TestQrSample(
       title: '1. Echte Schweizer QR-Rechnung',
-      subtitle: 'Swisscom (Schweiz) AG · Bern · CHF 89.90',
-      badge: 'Normaler Test',
       payload: 'SPC\n'
           '0200\n'
           '1\n'
@@ -50,10 +44,8 @@ class DemoQrSamples {
           'Abo-Rechnung Dezember\n'
           'EPD',
     ),
-    DemoQrSample(
-      title: '2. Betrugs-Simulation (Geänderte IBAN!)',
-      subtitle: 'Gleiche Firma «Swisscom», aber fremde Kontonummer im QR-Code',
-      badge: 'Alarm-Test',
+    TestQrSample(
+      title: '2. Geänderte IBAN',
       payload: 'SPC\n'
           '0200\n'
           '1\n'
@@ -86,10 +78,8 @@ class DemoQrSamples {
           'Abo-Rechnung Dezember\n'
           'EPD',
     ),
-    DemoQrSample(
-      title: '3. Warnung: Ausländische IBAN bei CH-Adresse',
-      subtitle: 'Zürcher Adresse, aber deutsche IBAN versteckt im QR-Code',
-      badge: 'Betrugsmuster',
+    TestQrSample(
+      title: '3. Ausländische IBAN bei CH-Adresse',
       payload: 'SPC\n'
           '0200\n'
           '1\n'
@@ -122,10 +112,8 @@ class DemoQrSamples {
           'Stromrechnung Q4\n'
           'EPD',
     ),
-    DemoQrSample(
+    TestQrSample(
       title: '4. Europäischer GiroCode (SEPA)',
-      subtitle: 'Stadtwerke Konstanz GmbH · EUR 64.50',
-      badge: 'SEPA',
       payload: 'BCD\n'
           '002\n'
           '1\n'

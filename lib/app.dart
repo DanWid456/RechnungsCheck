@@ -25,7 +25,7 @@ class RechnungsCheckApp extends StatelessWidget {
             final mediaQuery = MediaQuery.of(context);
             final currentScale = mediaQuery.textScaler.scale(1.0);
             final effectiveScale =
-                (currentScale * controller.textScaleFactor).clamp(1.0, 1.8);
+                (currentScale * controller.textScaleFactor).clamp(0.80, 1.6);
             return MediaQuery(
               data: mediaQuery.copyWith(
                 textScaler: TextScaler.linear(effectiveScale),

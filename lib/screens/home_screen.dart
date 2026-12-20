@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/scan_history_entry.dart';
-import '../services/demo_qr_samples.dart';
 import '../services/iban_validator.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
@@ -12,146 +11,14 @@ class HomeScreen extends StatelessWidget {
     super.key,
     required this.controller,
     required this.onStartScan,
-    required this.onOpenAddressBook,
-    required this.onInspectPayload,
   });
 
   final AppController controller;
   final VoidCallback onStartScan;
-  final VoidCallback onOpenAddressBook;
-  final Future<void> Function(String rawPayload) onInspectPayload;
-
-  void _showDemoSheet(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 48,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: AppColors.border,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Beispiel-Rechnungen zum Üben',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Testen Sie die App gefahrlos ohne echte Rechnung. '
-                    'Tipp: Speichern Sie zuerst Beispiel 1 und testen Sie danach Beispiel 2, um den automatischen IBAN-Betrugsalarm zu erleben.',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: AppColors.textSecondary,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  for (final sample in DemoQrSamples.samples) ...[
-                    Card(
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(18),
-                        onTap: () {
-                          Navigator.of(sheetContext).pop();
-                          onInspectPayload(sample.payload);
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: sample.badge.contains('Alarm') ||
-                                                sample.badge.contains('Betrug')
-                                            ? AppColors.alarmRedBg
-                                            : AppColors.primaryLight,
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        sample.badge,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w800,
-                                          color:
-                                              sample.badge.contains('Alarm') ||
-                                                      sample.badge
-                                                          .contains('Betrug')
-                                                  ? AppColors.alarmRed
-                                                  : AppColors.primary,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      sample.title,
-                                      style: const TextStyle(
-                                        fontSize: 17,
-                                        fontWeight: FontWeight.w800,
-                                        color: AppColors.textPrimary,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      sample.subtitle,
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        color: AppColors.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              const Icon(
-                                Icons.chevron_right,
-                                size: 30,
-                                color: AppColors.primary,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
-    final recipientCount = controller.recipients.length;
-    final recentHistory = controller.history.take(5).toList();
+    final recentHistory = controller.history;
 
     return Scaffold(
       appBar: AppBar(
@@ -216,16 +83,6 @@ class HomeScreen extends StatelessWidget {
                   'QR-Rechnung vor dem Bezahlen prüfen',
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Sehen Sie sofort in grosser Schrift, wer das Geld wirklich erhält – '
-                  'und erhalten Sie eine Warnung, wenn eine Kontonummer heimlich geändert wurde.',
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: AppColors.textSecondary,
-                    height: 1.45,
-                  ),
-                ),
                 const SizedBox(height: 20),
                 Semantics(
                   button: true,
@@ -244,76 +101,7 @@ class HomeScreen extends StatelessWidget {
                     label: const Text('QR-Rechnung scannen'),
                   ),
                 ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () => _showDemoSheet(context),
-                  icon: const Icon(Icons.play_circle_outline, size: 24),
-                  label: const Text('Beispiel-Rechnung testen'),
-                ),
               ],
-            ),
-          ),
-
-          const SizedBox(height: 18),
-
-          // Adressbuch-Statuskarte
-          Card(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(18),
-              onTap: onOpenAddressBook,
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: AppColors.primaryLight,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Icon(
-                        Icons.contacts_rounded,
-                        size: 30,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            recipientCount == 1
-                                ? '1 geprüfter Empfänger'
-                                : '$recipientCount geprüfte Empfänger',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            recipientCount == 0
-                                ? 'Speichern Sie Empfänger nach dem ersten Scan lokal ab.'
-                                : 'Alle Einträge bleiben 100 % lokal auf Ihrem Gerät.',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(
-                      Icons.chevron_right,
-                      size: 30,
-                      color: AppColors.primary,
-                    ),
-                  ],
-                ),
-              ),
             ),
           ),
 
@@ -340,9 +128,9 @@ class HomeScreen extends StatelessWidget {
                   const SizedBox(height: 12),
                   const _StepRow(
                     number: '2',
-                    title: 'Vergleichen & Speichern',
+                    title: 'Vergleichen & Bestätigen',
                     description:
-                        'Angaben mit dem Briefkopf vergleichen (optional online gegenprüfen) und lokal speichern.',
+                        'Angaben mit dem Briefkopf vergleichen (optional online gegenprüfen). Bestätigte Empfänger werden automatisch lokal gemerkt.',
                   ),
                   const SizedBox(height: 12),
                   const _StepRow(
@@ -373,7 +161,7 @@ class HomeScreen extends StatelessWidget {
                       builder: (ctx) => AlertDialog(
                         title: const Text('Verlauf löschen?'),
                         content: const Text(
-                          'Möchten Sie die Liste der letzten Prüfungen entfernen? '
+                          'Möchten Sie alle Einträge aus den letzten Prüfungen entfernen? '
                           'Ihre gespeicherten Empfänger im Adressbuch bleiben erhalten.',
                         ),
                         actions: [
@@ -383,7 +171,7 @@ class HomeScreen extends StatelessWidget {
                           ),
                           FilledButton(
                             onPressed: () => Navigator.of(ctx).pop(true),
-                            child: const Text('Verlauf löschen'),
+                            child: const Text('Alle löschen'),
                           ),
                         ],
                       ),
@@ -401,7 +189,12 @@ class HomeScreen extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             for (final entry in recentHistory) ...[
-              _HistoryCard(entry: entry),
+              _HistoryCard(
+                entry: entry,
+                onDelete: entry.id != null
+                    ? () => controller.deleteHistoryEntry(entry.id!)
+                    : null,
+              ),
               const SizedBox(height: 10),
             ],
           ],
@@ -475,15 +268,19 @@ class _StepRow extends StatelessWidget {
 }
 
 class _HistoryCard extends StatelessWidget {
-  const _HistoryCard({required this.entry});
+  const _HistoryCard({
+    required this.entry,
+    this.onDelete,
+  });
 
   final ScanHistoryEntry entry;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(14, 12, 8, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -499,40 +296,59 @@ class _HistoryCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 StatusBadge(status: entry.status),
+                if (onDelete != null) ...[
+                  const SizedBox(width: 2),
+                  IconButton(
+                    tooltip: 'Eintrag löschen',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onDelete,
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      color: AppColors.textSecondary,
+                      size: 24,
+                    ),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: 6),
-            Text(
-              IbanValidator.format(entry.iban),
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textSecondary,
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Text(
+                IbanValidator.format(entry.iban),
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textSecondary,
+                ),
               ),
             ),
             const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  entry.formattedAmount,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    entry.formattedAmount,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
                   ),
-                ),
-                Text(
-                  formatSwissDateTime(entry.scannedAt),
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: AppColors.textSecondary,
+                  Text(
+                    formatSwissDateTime(entry.scannedAt),
+                    style: const TextStyle(
+                      fontSize: 14,
+                      color: AppColors.textSecondary,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),

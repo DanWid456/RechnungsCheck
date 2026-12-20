@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rechnungs_check/models/trusted_recipient.dart';
 import 'package:rechnungs_check/models/verification_result.dart';
-import 'package:rechnungs_check/services/demo_qr_samples.dart';
 import 'package:rechnungs_check/services/qr_bill_parser.dart';
 import 'package:rechnungs_check/services/recipient_matcher.dart';
+
+import 'test_qr_samples.dart';
 
 void main() {
   final savedSwisscom = TrustedRecipient(
@@ -23,7 +24,7 @@ void main() {
 
   group('RecipientMatcher', () {
     test('returns verifiedMatch when IBAN and name match saved recipient', () {
-      final scanned = QrBillParser.parse(DemoQrSamples.samples[0].payload).data!;
+      final scanned = QrBillParser.parse(TestQrSamples.samples[0].payload).data!;
       final result = RecipientMatcher.match(scanned, [savedSwisscom]);
 
       expect(result.status, VerificationStatus.verifiedMatch);
@@ -32,7 +33,7 @@ void main() {
     });
 
     test('triggers ibanMismatchAlarm when known company has different IBAN', () {
-      final fakeBill = QrBillParser.parse(DemoQrSamples.samples[1].payload).data!;
+      final fakeBill = QrBillParser.parse(TestQrSamples.samples[1].payload).data!;
       final result = RecipientMatcher.match(fakeBill, [savedSwisscom]);
 
       expect(result.status, VerificationStatus.ibanMismatchAlarm);
@@ -59,7 +60,7 @@ void main() {
 
     test('triggers critical offline warning for foreign IBAN with CH address', () {
       final foreignBill =
-          QrBillParser.parse(DemoQrSamples.samples[2].payload).data!;
+          QrBillParser.parse(TestQrSamples.samples[2].payload).data!;
       final result = RecipientMatcher.match(foreignBill, const []);
 
       expect(result.status, VerificationStatus.newRecipient);

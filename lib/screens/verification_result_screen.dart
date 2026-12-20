@@ -80,7 +80,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  Future<void> _saveNewRecipient() async {
+  Future<void> _confirmAndAutoSaveNewRecipient() async {
     setState(() => _isSaving = true);
     await widget.controller.saveVerifiedRecipient(
       widget.result.scannedData,
@@ -91,7 +91,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
       SnackBar(
         backgroundColor: AppColors.verifiedGreen,
         content: Text(
-          '«${widget.result.scannedData.creditorName}» sicher im Adressbuch gespeichert.',
+          'Rechnung bestätigt. «${widget.result.scannedData.creditorName}» wurde automatisch lokal zur IBAN gemerkt.',
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
       ),
@@ -101,7 +101,10 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
 
   Future<void> _confirmKnownRecipient(TrustedRecipient recipient) async {
     setState(() => _isSaving = true);
-    await widget.controller.confirmKnownRecipient(recipient);
+    await widget.controller.confirmKnownRecipient(
+      recipient,
+      latestData: widget.result.scannedData,
+    );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -402,7 +405,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
 
           const SizedBox(height: 18),
 
-          // 6. Optionale Online-Gegenprüfung (Name & Adresse)
+          // 6. Transparente Online-Gegenprüfung (ZEFIX + geo.admin.ch)
           _OnlineCrossCheckCard(
             onlineResult: _onlineResult,
             onStartCheck: _startOnlineCrossCheck,
@@ -412,7 +415,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
 
           const SizedBox(height: 18),
 
-          // 7. Geführte Sichtprüfung & Aktionsbereich
+          // 7. Geführte Sichtprüfung & Bestätigung (speichert automatisch im Hintergrund)
           _buildActionSection(context, result),
         ],
       ),
@@ -498,8 +501,8 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Empfänger und Kontonummer stimmen mit Ihrem Eintrag vom '
-                '${formatSwissDate(matched.verifiedAt)} überein (${matched.checkCount}× geprüft). '
+                'Empfänger und Kontonummer stimmen mit Ihrem gespeicherten Eintrag vom '
+                '${formatSwissDate(matched.verifiedAt)} überein (${matched.checkCount}× bestätigt). '
                 'Bitte prüfen Sie dennoch kurz Betrag und Rechnung, damit nichts blind durchgewinkt wird.',
                 style: const TextStyle(
                   fontSize: 16,
@@ -528,7 +531,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
                     ? () => _confirmKnownRecipient(matched)
                     : null,
                 icon: const Icon(Icons.check_circle_outline, size: 26),
-                label: const Text('Geprüft – Zahlung ist plausibel'),
+                label: const Text('Rechnung bestätigen'),
               ),
               const SizedBox(height: 10),
               OutlinedButton(
@@ -575,8 +578,8 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
       );
     }
 
-    // FALL D: NEUER EMPFÄNGER -> Sichtprüfung & Speichern
-    final canSave = _checkedNameAndAddress &&
+    // FALL D: NEUER EMPFÄNGER -> Bestätigen speichert Name/Adresse automatisch lokal zur IBAN!
+    final canConfirm = _checkedNameAndAddress &&
         _checkedAmountAndIban &&
         data.isIbanChecksumValid &&
         !_isSaving;
@@ -588,7 +591,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Schritt 2: Sichtprüfung & Speichern',
+              'Sichtprüfung & Bestätigung',
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             const SizedBox(height: 8),
@@ -626,28 +629,29 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
             FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor:
-                    canSave ? AppColors.verifiedGreen : AppColors.border,
+                    canConfirm ? AppColors.verifiedGreen : AppColors.border,
                 foregroundColor:
-                    canSave ? Colors.white : AppColors.textSecondary,
+                    canConfirm ? Colors.white : AppColors.textSecondary,
               ),
-              onPressed: canSave ? _saveNewRecipient : null,
-              icon: const Icon(Icons.bookmark_add_outlined, size: 26),
-              label: const Text('Geprüft & im Adressbuch speichern'),
+              onPressed: canConfirm ? _confirmAndAutoSaveNewRecipient : null,
+              icon: const Icon(Icons.check_circle_outline, size: 26),
+              label: const Text('Rechnung bestätigen'),
             ),
-            if (!canSave && data.isIbanChecksumValid) ...[
-              const SizedBox(height: 8),
-              const Text(
-                'Bitte setzen Sie oben beide Häkchen nach Ihrer Sichtprüfung, um den Empfänger zu speichern.',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: AppColors.textSecondary,
-                ),
+            const SizedBox(height: 8),
+            Text(
+              canConfirm
+                  ? 'Beim Bestätigen werden Name und Adresse automatisch lokal zur IBAN gemerkt (im Adressbuch jederzeit löschbar).'
+                  : 'Bitte setzen Sie oben beide Häkchen nach Ihrer Sichtprüfung. Beim Bestätigen wird der Empfänger automatisch lokal gemerkt.',
+              style: const TextStyle(
+                fontSize: 14,
+                color: AppColors.textSecondary,
+                height: 1.35,
               ),
-            ],
+            ),
             const SizedBox(height: 12),
             OutlinedButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Nur einmalig geprüft (nicht speichern)'),
+              child: const Text('Abbrechen / Zurück'),
             ),
           ],
         ),
@@ -666,7 +670,7 @@ class _StatusHeroBanner extends StatelessWidget {
     final (title, subtitle, fg, bg, border, icon) = switch (result.status) {
       VerificationStatus.verifiedMatch => (
           'Bekannter & geprüfter Empfänger',
-          'Die Kontonummer (IBAN) stimmt genau mit Ihrem persönlichen Adressbuch überein.',
+          'Die Kontonummer (IBAN) stimmt genau mit Ihrem gespeicherten Eintrag überein.',
           AppColors.verifiedGreen,
           AppColors.verifiedGreenBg,
           AppColors.verifiedGreenBorder,
@@ -690,7 +694,7 @@ class _StatusHeroBanner extends StatelessWidget {
         ),
       VerificationStatus.newRecipient => (
           'Neuer Empfänger',
-          'Dieser Empfänger ist noch nicht in Ihrem Adressbuch. Bitte prüfen Sie Name, Adresse und IBAN anhand des Briefkopfs.',
+          'Dieser Empfänger wurde noch nicht bestätigt. Bitte prüfen Sie Name, Adresse und IBAN anhand des Briefkopfs.',
           AppColors.infoBlue,
           AppColors.infoBlueBg,
           AppColors.infoBlueBorder,
@@ -915,8 +919,8 @@ class _OnlineCrossCheckCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             const Text(
-              'Prüft auf Ihren Wunsch öffentlich, ob Empfängername (ZEFIX) und Adresse (geo.admin.ch) '
-              'in der Schweiz offiziell existieren.\n'
+              'Sucht öffentlich im Schweizer Handelsregister (ZEFIX inkl. offizieller Domizil-Adresse) '
+              'und im Adressregister (geo.admin.ch) und zeigt Ihnen alle gefundenen Einträge direkt an.\n'
               'Datenschutz: IBAN, Betrag und Referenz werden NIEMALS übertragen.',
               style: TextStyle(
                 fontSize: 15,
@@ -934,7 +938,7 @@ class _OnlineCrossCheckCard extends StatelessWidget {
                       CircularProgressIndicator(strokeWidth: 3.5),
                       SizedBox(height: 12),
                       Text(
-                        'Prüfe Schweizer Adress- & Firmenregister …',
+                        'Suche in ZEFIX & geo.admin.ch …',
                         style: TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
@@ -1025,6 +1029,9 @@ class _OnlineResultBox extends StatelessWidget {
         ),
     };
 
+    final company = result.companyFinding;
+    final address = result.addressFinding;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
@@ -1061,39 +1068,17 @@ class _OnlineResultBox extends StatelessWidget {
               height: 1.4,
             ),
           ),
-          if (result.addressFinding != null) ...[
-            const Divider(height: 18),
-            _FindingRow(
-              icon: result.addressFinding!.existsInRegister
-                  ? Icons.check_circle
-                  : Icons.help_outline,
-              color: result.addressFinding!.existsInRegister
-                  ? AppColors.verifiedGreen
-                  : AppColors.warningAmber,
-              label: 'Adressregister (geo.admin.ch)',
-              text: result.addressFinding!.summary,
-            ),
+
+          // ZEFIX-Details transparent anzeigen
+          if (company != null) ...[
+            const Divider(height: 22),
+            _ZefixFindingSection(finding: company),
           ],
-          if (result.companyFinding != null) ...[
-            const SizedBox(height: 10),
-            _FindingRow(
-              icon: result.companyFinding!.foundInRegister &&
-                      result.companyFinding!.isActive
-                  ? Icons.check_circle
-                  : (result.companyFinding!.foundInRegister &&
-                          !result.companyFinding!.isActive
-                      ? Icons.dangerous
-                      : Icons.help_outline),
-              color: result.companyFinding!.foundInRegister &&
-                      result.companyFinding!.isActive
-                  ? AppColors.verifiedGreen
-                  : (result.companyFinding!.foundInRegister &&
-                          !result.companyFinding!.isActive
-                      ? AppColors.alarmRed
-                      : AppColors.textSecondary),
-              label: 'Handelsregister (ZEFIX)',
-              text: result.companyFinding!.summary,
-            ),
+
+          // geo.admin.ch-Details transparent anzeigen
+          if (address != null) ...[
+            const Divider(height: 22),
+            _GeoAdminFindingSection(finding: address),
           ],
         ],
       ),
@@ -1101,51 +1086,276 @@ class _OnlineResultBox extends StatelessWidget {
   }
 }
 
-class _FindingRow extends StatelessWidget {
-  const _FindingRow({
-    required this.icon,
-    required this.color,
-    required this.label,
-    required this.text,
-  });
+class _ZefixFindingSection extends StatelessWidget {
+  const _ZefixFindingSection({required this.finding});
 
-  final IconData icon;
-  final Color color;
-  final String label;
-  final String text;
+  final CompanyCheckFinding finding;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    final color = finding.isInactiveWarning
+        ? AppColors.alarmRed
+        : (finding.foundInRegister && finding.isActive
+            ? AppColors.verifiedGreen
+            : AppColors.textSecondary);
+    final icon = finding.isInactiveWarning
+        ? Icons.dangerous
+        : (finding.foundInRegister && finding.isActive
+            ? Icons.check_circle
+            : Icons.help_outline);
+
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, color: color, size: 22),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
+        Row(
+          children: [
+            Icon(icon, color: color, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Handelsregister (ZEFIX)',
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: 15,
                   fontWeight: FontWeight.w800,
                   color: color,
                 ),
               ),
-              const SizedBox(height: 2),
-              Text(
-                text,
-                style: const TextStyle(
-                  fontSize: 15,
-                  color: AppColors.textPrimary,
-                  height: 1.35,
-                ),
-              ),
-            ],
+            ),
+          ],
+        ),
+        if (finding.searchQuery.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Gesucht nach: «${finding.searchQuery}»',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
+        Text(
+          finding.summary,
+          style: const TextStyle(
+            fontSize: 15,
+            color: AppColors.textPrimary,
+            height: 1.35,
           ),
         ),
+        if (finding.candidates.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            finding.candidates.length == 1
+                ? 'Gefundener Eintrag im Handelsregister:'
+                : 'Gefundene Einträge im Handelsregister (${finding.candidates.length}):',
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          for (final c in finding.candidates) ...[
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: c.isInactiveWarning
+                      ? AppColors.alarmRedBorder
+                      : AppColors.border,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.name,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      _MiniTag(
+                        text: c.statusLabel,
+                        fg: c.isInactiveWarning
+                            ? AppColors.alarmRed
+                            : (c.isActive
+                                ? AppColors.verifiedGreen
+                                : AppColors.textSecondary),
+                        bg: c.isInactiveWarning
+                            ? AppColors.alarmRedBg
+                            : (c.isActive
+                                ? AppColors.verifiedGreenBg
+                                : AppColors.background),
+                      ),
+                      if (c.legalSeat.isNotEmpty)
+                        _MiniTag(
+                          text: 'Sitz: ${c.legalSeat}',
+                          fg: AppColors.primary,
+                          bg: AppColors.primaryLight,
+                        ),
+                      if (c.uid.isNotEmpty)
+                        _MiniTag(
+                          text: c.uid,
+                          fg: AppColors.textSecondary,
+                          bg: AppColors.background,
+                        ),
+                    ],
+                  ),
+                  if (c.registeredAddress.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Offizielle Register-Adresse:\n${c.registeredAddress}',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
       ],
+    );
+  }
+}
+
+class _GeoAdminFindingSection extends StatelessWidget {
+  const _GeoAdminFindingSection({required this.finding});
+
+  final AddressCheckFinding finding;
+
+  @override
+  Widget build(BuildContext context) {
+    final isOk = finding.existsInRegister || finding.plzOrCityVerified;
+    final color = isOk ? AppColors.verifiedGreen : AppColors.warningAmber;
+    final icon = isOk ? Icons.check_circle : Icons.help_outline;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, color: color, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Adressregister (geo.admin.ch)',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (finding.searchQuery.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Gesucht nach: «${finding.searchQuery}»',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
+        Text(
+          finding.summary,
+          style: const TextStyle(
+            fontSize: 15,
+            color: AppColors.textPrimary,
+            height: 1.35,
+          ),
+        ),
+        if (finding.returnedLabels.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Antwort vom Adressregister:',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                for (final label in finding.returnedLabels)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      '• $label',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _MiniTag extends StatelessWidget {
+  const _MiniTag({
+    required this.text,
+    required this.fg,
+    required this.bg,
+  });
+
+  final String text;
+  final Color fg;
+  final Color bg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: fg.withValues(alpha: 0.3)),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: fg,
+        ),
+      ),
     );
   }
 }

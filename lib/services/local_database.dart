@@ -152,6 +152,15 @@ class LocalDatabase {
     await db.insert(_historyTable, entry.toMap());
   }
 
+  Future<void> deleteHistoryEntry(int id) async {
+    final db = await _getDb();
+    await db.delete(
+      _historyTable,
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   Future<void> clearHistory() async {
     final db = await _getDb();
     await db.delete(_historyTable);

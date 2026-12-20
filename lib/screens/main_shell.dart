@@ -69,8 +69,6 @@ class _MainShellState extends State<MainShell> {
           HomeScreen(
             controller: widget.controller,
             onStartScan: _openScanner,
-            onOpenAddressBook: () => setState(() => _selectedIndex = 1),
-            onInspectPayload: _inspectPayload,
           ),
           AddressBookScreen(
             controller: widget.controller,

@@ -20,7 +20,7 @@ class HelpSettingsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 32),
         children: [
-          // Einstellungen für bessere Lesbarkeit
+          // Einstellungen für Anzeige & Bedienung
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),
@@ -34,17 +34,17 @@ class HelpSettingsScreen extends StatelessWidget {
                   const SizedBox(height: 12),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    value: controller.extraLargeText,
-                    onChanged: (value) => controller.setExtraLargeText(value),
+                    value: controller.compactText,
+                    onChanged: (value) => controller.setCompactText(value),
                     title: const Text(
-                      'Sehr grosse Schrift',
+                      'Kleinere Schrift',
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
                     subtitle: const Text(
-                      'Vergrössert alle Texte und Kontonummern in der gesamten App.',
+                      'Standardmässig nutzt die App grosse, gut lesbare Schrift. Aktivieren Sie diese Option für eine kompaktere Darstellung.',
                       style: TextStyle(fontSize: 15),
                     ),
                   ),
@@ -109,9 +109,9 @@ class HelpSettingsScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 const Text(
                   '• Kein Bankzugang und kein E-Banking nötig.\n'
-                  '• Ihr persönliches Adressbuch bleibt ausschliesslich lokal auf Ihrem Smartphone.\n'
+                  '• Bestätigte Empfänger (Name, Adresse & IBAN) werden automatisch nur lokal auf Ihrem Smartphone gespeichert und können im Adressbuch jederzeit gelöscht werden.\n'
                   '• Es werden automatisch keine Daten ins Internet gesendet.\n'
-                  '• Nur wenn Sie selbst aktiv auf «Online-Gegenprüfung» tippen, werden ausschliesslich Empfängername und Adresse öffentlich abgefragt (geo.admin.ch / ZEFIX) – niemals Ihre IBAN, Referenz oder der Betrag.',
+                  '• Nur wenn Sie selbst aktiv auf «Online-Gegenprüfung» tippen, werden ausschliesslich Empfängername und Adresse öffentlich abgefragt (ZEFIX / geo.admin.ch) – niemals Ihre IBAN, Referenz oder der Betrag.',
                   style: TextStyle(
                     fontSize: 15,
                     color: AppColors.textPrimary,

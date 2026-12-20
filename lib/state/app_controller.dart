@@ -20,7 +20,7 @@ class AppController extends ChangeNotifier {
   })  : _database = database ?? LocalDatabase(),
         _onlineService = onlineService ?? OnlineVerificationService();
 
-  static const _prefExtraLargeText = 'extra_large_text';
+  static const _prefCompactText = 'compact_text';
   static const _prefHapticWarnings = 'haptic_warnings';
 
   final LocalDatabase _database;
@@ -30,16 +30,20 @@ class AppController extends ChangeNotifier {
   List<TrustedRecipient> _recipients = const [];
   List<ScanHistoryEntry> _history = const [];
   bool _isLoading = true;
-  bool _extraLargeText = false;
+  bool _compactText = false;
   bool _hapticWarnings = true;
-  int _nextMemoryId = 1;
+  int _nextMemoryRecipientId = 1;
+  int _nextMemoryHistoryId = 1;
 
   List<TrustedRecipient> get recipients => _recipients;
   List<ScanHistoryEntry> get history => _history;
   bool get isLoading => _isLoading;
-  bool get extraLargeText => _extraLargeText;
+  bool get compactText => _compactText;
   bool get hapticWarnings => _hapticWarnings;
-  double get textScaleFactor => _extraLargeText ? 1.22 : 1.05;
+
+  /// Standard ist bereits gross und gut lesbar (1.0).
+  /// Mit «Kleinere Schrift» wird kompakt auf 0.86 skaliert.
+  double get textScaleFactor => _compactText ? 0.86 : 1.0;
 
   Future<void> initialize() async {
     _isLoading = true;
@@ -48,10 +52,10 @@ class AppController extends ChangeNotifier {
     if (enablePersistence) {
       try {
         final prefs = await SharedPreferences.getInstance();
-        _extraLargeText = prefs.getBool(_prefExtraLargeText) ?? false;
+        _compactText = prefs.getBool(_prefCompactText) ?? false;
         _hapticWarnings = prefs.getBool(_prefHapticWarnings) ?? true;
         _recipients = await _database.getAllRecipients();
-        _history = await _database.getRecentHistory(limit: 15);
+        _history = await _database.getRecentHistory(limit: 20);
       } catch (e) {
         debugPrint('Initialisierung fehlgeschlagen: $e');
       }
@@ -61,12 +65,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setExtraLargeText(bool enabled) async {
-    _extraLargeText = enabled;
+  Future<void> setCompactText(bool enabled) async {
+    _compactText = enabled;
     notifyListeners();
     if (enablePersistence) {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_prefExtraLargeText, enabled);
+      await prefs.setBool(_prefCompactText, enabled);
     }
   }
 
@@ -92,6 +96,7 @@ class AppController extends ChangeNotifier {
     final result = RecipientMatcher.match(data, _recipients);
 
     final entry = ScanHistoryEntry(
+      id: enablePersistence ? null : _nextMemoryHistoryId++,
       recipientName: data.creditorName,
       iban: data.normalizedIban,
       formattedAmount: data.formattedAmount,
@@ -101,16 +106,16 @@ class AppController extends ChangeNotifier {
 
     if (enablePersistence) {
       await _database.addHistoryEntry(entry);
-      _history = await _database.getRecentHistory(limit: 15);
+      _history = await _database.getRecentHistory(limit: 20);
     } else {
-      _history = [entry, ..._history].take(15).toList();
+      _history = [entry, ..._history].take(20).toList();
     }
     notifyListeners();
 
     return (result: result, error: null);
   }
 
-  /// Speichert einen neu geprüften Empfänger im lokalen Adressbuch.
+  /// Speichert Name & Adresse automatisch zur IBAN im lokalen Adressbuch (jederzeit löschbar).
   Future<TrustedRecipient> saveVerifiedRecipient(
     PaymentQrData data, {
     String note = '',
@@ -139,7 +144,25 @@ class AppController extends ChangeNotifier {
       notifyListeners();
       return saved;
     } else {
-      final saved = recipient.copyWith(id: _nextMemoryId++);
+      final existingIdx = _recipients.indexWhere(
+        (r) => IbanValidator.normalize(r.iban) == recipient.iban,
+      );
+      if (existingIdx >= 0) {
+        final current = _recipients[existingIdx];
+        final updated = recipient.copyWith(
+          id: current.id,
+          verifiedAt: current.verifiedAt,
+          checkCount: current.checkCount + 1,
+          note: note.trim().isEmpty ? current.note : note.trim(),
+        );
+        _recipients = [
+          for (var i = 0; i < _recipients.length; i++)
+            if (i == existingIdx) updated else _recipients[i],
+        ];
+        notifyListeners();
+        return updated;
+      }
+      final saved = recipient.copyWith(id: _nextMemoryRecipientId++);
       _recipients = [..._recipients, saved]
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       notifyListeners();
@@ -147,9 +170,28 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// Bestätigt die bewusste Kontrolle eines bereits bekannten Empfängers.
-  Future<void> confirmKnownRecipient(TrustedRecipient recipient) async {
+  /// Bestätigt die bewusste Kontrolle eines bekannten Empfängers und hält Adresse aktuell.
+  Future<void> confirmKnownRecipient(
+    TrustedRecipient recipient, {
+    PaymentQrData? latestData,
+  }) async {
     if (recipient.id == null) return;
+    if (latestData != null && latestData.streetLine.isNotEmpty) {
+      final updated = recipient.copyWith(
+        street: latestData.streetLine,
+        postalCode: latestData.creditorPostalCode.isNotEmpty
+            ? latestData.creditorPostalCode
+            : recipient.postalCode,
+        city: latestData.creditorCity.isNotEmpty
+            ? latestData.creditorCity
+            : recipient.city,
+        lastCheckedAt: DateTime.now(),
+        checkCount: recipient.checkCount + 1,
+      );
+      await updateRecipient(updated);
+      return;
+    }
+
     if (enablePersistence) {
       await _database.markRecipientChecked(recipient.id!);
       _recipients = await _database.getAllRecipients();
@@ -225,8 +267,10 @@ class AppController extends ChangeNotifier {
       await _database.saveRecipient(recipient);
       _recipients = await _database.getAllRecipients();
     } else {
-      _recipients = [..._recipients, recipient.copyWith(id: _nextMemoryId++)]
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      _recipients = [
+        ..._recipients,
+        recipient.copyWith(id: _nextMemoryRecipientId++),
+      ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     }
     notifyListeners();
   }
@@ -250,6 +294,16 @@ class AppController extends ChangeNotifier {
       _recipients = await _database.getAllRecipients();
     } else {
       _recipients = _recipients.where((r) => r.id != id).toList();
+    }
+    notifyListeners();
+  }
+
+  Future<void> deleteHistoryEntry(int id) async {
+    if (enablePersistence) {
+      await _database.deleteHistoryEntry(id);
+      _history = await _database.getRecentHistory(limit: 20);
+    } else {
+      _history = _history.where((e) => e.id != id).toList();
     }
     notifyListeners();
   }

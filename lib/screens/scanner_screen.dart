@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-import '../services/demo_qr_samples.dart';
 import '../services/qr_bill_parser.dart';
 import '../theme/app_theme.dart';
 
@@ -74,60 +73,6 @@ class _ScannerScreenState extends State<ScannerScreen> {
     }
   }
 
-  void _pickDemoSample() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppColors.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Beispiel-Rechnung auswählen',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 12),
-                for (final sample in DemoQrSamples.samples) ...[
-                  ListTile(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: const BorderSide(color: AppColors.border),
-                    ),
-                    tileColor: Colors.white,
-                    title: Text(
-                      sample.title,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                      ),
-                    ),
-                    subtitle: Text(sample.subtitle),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () {
-                      Navigator.of(ctx).pop();
-                      if (!_hasCompleted) {
-                        _hasCompleted = true;
-                        Navigator.of(context).pop(sample.payload);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                ],
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -144,10 +89,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
             controller: _scannerController,
             onDetect: _handleBarcodeCapture,
             errorBuilder: (context, error) {
-              return _CameraErrorView(
-                error: error,
-                onUseDemo: _pickDemoSample,
-              );
+              return _CameraErrorView(error: error);
             },
           ),
 
@@ -188,7 +130,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
             Positioned(
               left: 20,
               right: 20,
-              bottom: 145,
+              bottom: 120,
               child: Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -222,61 +164,30 @@ class _ScannerScreenState extends State<ScannerScreen> {
               ),
             ),
 
-          // Untere grosse Bedienelemente
+          // Unteres Licht-Bedienelement
           Positioned(
             left: 18,
             right: 18,
             bottom: 24,
             child: SafeArea(
               top: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: _toggleTorch,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: _torchEnabled
-                                ? Colors.amber.shade700
-                                : Colors.white,
-                            foregroundColor: _torchEnabled
-                                ? Colors.white
-                                : AppColors.primary,
-                            minimumSize: const Size(0, 56),
-                          ),
-                          icon: Icon(
-                            _torchEnabled
-                                ? Icons.flashlight_off
-                                : Icons.flashlight_on,
-                          ),
-                          label: Text(
-                            _torchEnabled ? 'Licht aus' : 'Licht an',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _pickDemoSample,
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor:
-                                Colors.black.withValues(alpha: 0.7),
-                            foregroundColor: Colors.white,
-                            side: const BorderSide(
-                              color: Colors.white70,
-                              width: 1.8,
-                            ),
-                            minimumSize: const Size(0, 56),
-                          ),
-                          icon: const Icon(Icons.science_outlined),
-                          label: const Text('Beispiel'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+              child: FilledButton.icon(
+                onPressed: _toggleTorch,
+                style: FilledButton.styleFrom(
+                  backgroundColor: _torchEnabled
+                      ? Colors.amber.shade700
+                      : Colors.white,
+                  foregroundColor: _torchEnabled
+                      ? Colors.white
+                      : AppColors.primary,
+                  minimumSize: const Size(double.infinity, 58),
+                ),
+                icon: Icon(
+                  _torchEnabled ? Icons.flashlight_off : Icons.flashlight_on,
+                ),
+                label: Text(
+                  _torchEnabled ? 'Taschenlampe aus' : 'Taschenlampe an',
+                ),
               ),
             ),
           ),
@@ -287,13 +198,9 @@ class _ScannerScreenState extends State<ScannerScreen> {
 }
 
 class _CameraErrorView extends StatelessWidget {
-  const _CameraErrorView({
-    required this.error,
-    required this.onUseDemo,
-  });
+  const _CameraErrorView({required this.error});
 
   final MobileScannerException error;
-  final VoidCallback onUseDemo;
 
   @override
   Widget build(BuildContext context) {
@@ -327,8 +234,7 @@ class _CameraErrorView extends StatelessWidget {
                   isPermission
                       ? 'Bitte erlauben Sie den Kamerazugriff in den Smartphone-Einstellungen, '
                           'damit Rechnungs-Check den QR-Code auf Ihrer Rechnung lesen kann.'
-                      : 'Auf diesem Gerät steht momentan keine Kamera zur Verfügung. '
-                          'Sie können die App aber direkt mit einer Beispiel-Rechnung testen.',
+                      : 'Auf diesem Gerät steht momentan keine Kamera zur Verfügung.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 16,
@@ -337,13 +243,7 @@ class _CameraErrorView extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: onUseDemo,
-                  icon: const Icon(Icons.play_circle_outline),
-                  label: const Text('Beispiel-Rechnung testen'),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton(
+                FilledButton(
                   onPressed: () => Navigator.of(context).pop(),
                   child: const Text('Zurück'),
                 ),

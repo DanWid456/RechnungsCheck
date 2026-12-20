@@ -1,12 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rechnungs_check/models/payment_qr_data.dart';
-import 'package:rechnungs_check/services/demo_qr_samples.dart';
 import 'package:rechnungs_check/services/qr_bill_parser.dart';
+
+import 'test_qr_samples.dart';
 
 void main() {
   group('QrBillParser', () {
     test('parses structured Swiss QR-Bill (SPC 0200, type S)', () {
-      final res = QrBillParser.parse(DemoQrSamples.samples[0].payload);
+      final res = QrBillParser.parse(TestQrSamples.samples[0].payload);
       expect(res.isSuccess, isTrue);
       final data = res.data!;
       expect(data.format, PaymentQrFormat.swissQrBill);
@@ -55,7 +56,7 @@ void main() {
     });
 
     test('parses European SEPA GiroCode (BCD 002)', () {
-      final res = QrBillParser.parse(DemoQrSamples.samples[3].payload);
+      final res = QrBillParser.parse(TestQrSamples.samples[3].payload);
       expect(res.isSuccess, isTrue);
       final data = res.data!;
       expect(data.format, PaymentQrFormat.sepaGiroCode);
