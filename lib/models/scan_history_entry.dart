@@ -8,6 +8,7 @@ class ScanHistoryEntry {
     required this.formattedAmount,
     required this.status,
     required this.scannedAt,
+    this.rawPayload = '',
   });
 
   final int? id;
@@ -16,6 +17,9 @@ class ScanHistoryEntry {
   final String formattedAmount;
   final VerificationStatus status;
   final DateTime scannedAt;
+  final String rawPayload;
+
+  bool get canReopen => rawPayload.trim().isNotEmpty;
 
   Map<String, Object?> toMap() {
     return {
@@ -25,6 +29,7 @@ class ScanHistoryEntry {
       'formatted_amount': formattedAmount,
       'status': status.name,
       'scanned_at': scannedAt.millisecondsSinceEpoch,
+      'raw_payload': rawPayload,
     };
   }
 
@@ -43,6 +48,7 @@ class ScanHistoryEntry {
       scannedAt: DateTime.fromMillisecondsSinceEpoch(
         (map['scanned_at'] as int?) ?? 0,
       ),
+      rawPayload: (map['raw_payload'] as String?) ?? '',
     );
   }
 }

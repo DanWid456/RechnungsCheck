@@ -15,6 +15,22 @@ class IbanValidator {
     'PT': 25,
     'PL': 28,
     'LT': 20,
+    'CZ': 24,
+    'SK': 24,
+    'HU': 28,
+    'RO': 24,
+    'BG': 22,
+    'HR': 21,
+    'SI': 19,
+    'EE': 20,
+    'LV': 21,
+    'FI': 18,
+    'SE': 24,
+    'DK': 18,
+    'NO': 15,
+    'GR': 27,
+    'CY': 28,
+    'MT': 31,
   };
 
   static const Map<String, String> _countryNames = {
@@ -39,6 +55,16 @@ class IbanValidator {
     'RO': 'Rumänien',
     'HU': 'Ungarn',
     'CZ': 'Tschechien',
+    'SK': 'Slowakei',
+    'HR': 'Kroatien',
+    'SI': 'Slowenien',
+    'EE': 'Estland',
+    'LV': 'Lettland',
+    'FI': 'Finnland',
+    'SE': 'Schweden',
+    'DK': 'Dänemark',
+    'NO': 'Norwegen',
+    'GR': 'Griechenland',
   };
 
   static String normalize(String iban) {
@@ -59,6 +85,27 @@ class IbanValidator {
     return buffer.toString();
   }
 
+  static int? expectedLengthForCountry(String countryCode) {
+    return _expectedLengths[countryCode.toUpperCase()];
+  }
+
+  /// Berechnet den ISO-13616 Mod-97-Rest eines alphanumerischen IBAN-Strings.
+  static int computeMod97(String rearranged) {
+    var remainder = 0;
+    for (var i = 0; i < rearranged.length; i++) {
+      final code = rearranged.codeUnitAt(i);
+      if (code >= 48 && code <= 57) {
+        remainder = (remainder * 10 + (code - 48)) % 97;
+      } else if (code >= 65 && code <= 90) {
+        final value = code - 55; // A=10 .. Z=35
+        remainder = (remainder * 100 + value) % 97;
+      } else {
+        return -1;
+      }
+    }
+    return remainder;
+  }
+
   /// Prüft Struktur, Länderlänge und ISO-13616 Mod-97-Prüfziffer.
   static bool isValid(String iban) {
     final clean = normalize(iban);
@@ -71,21 +118,9 @@ class IbanValidator {
       return false;
     }
 
-    // Ersten 4 Zeichen ans Ende verschieben und Buchstaben in Zahlen (A=10 .. Z=35) umwandeln.
+    // Ersten 4 Zeichen ans Ende verschieben und Mod-97 prüfen.
     final rearranged = '${clean.substring(4)}${clean.substring(0, 4)}';
-    var remainder = 0;
-    for (var i = 0; i < rearranged.length; i++) {
-      final code = rearranged.codeUnitAt(i);
-      if (code >= 48 && code <= 57) {
-        remainder = (remainder * 10 + (code - 48)) % 97;
-      } else if (code >= 65 && code <= 90) {
-        final value = code - 55; // A=10 .. Z=35
-        remainder = (remainder * 100 + value) % 97;
-      } else {
-        return false;
-      }
-    }
-    return remainder == 1;
+    return computeMod97(rearranged) == 1;
   }
 
   /// Erkennt Schweizer/Liechtensteiner QR-IBAN (IID zwischen 30000 und 31999).
@@ -98,14 +133,14 @@ class IbanValidator {
     return iid != null && iid >= 30000 && iid <= 31999;
   }
 
-  static String countryName(String iban) {
-    final clean = normalize(iban);
+  static String countryName(String ibanOrCountryCode) {
+    final clean = normalize(ibanOrCountryCode);
     if (clean.length < 2) return 'Unbekannt';
     final code = clean.substring(0, 2);
     return _countryNames[code] ?? 'Ausland ($code)';
   }
 
-  /// Offline-Erkennung bekannter Schweizer und Liechtensteiner Banken anhand der IID.
+  /// Schnelle Fallback-Erkennung bekannter CH/LI-Banken (falls das Offline-Verzeichnis noch nicht geladen wurde).
   static String? lookupSwissBankName(String iban) {
     final clean = normalize(iban);
     if (clean.length != 21) return null;

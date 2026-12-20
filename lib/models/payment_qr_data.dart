@@ -1,3 +1,5 @@
+import 'bank_info.dart';
+
 enum PaymentQrFormat {
   swissQrBill,
   sepaGiroCode,
@@ -24,6 +26,7 @@ class PaymentQrData {
     this.isQrIban = false,
     this.isIbanChecksumValid = true,
     this.detectedBankName,
+    this.bankInfo,
   });
 
   final PaymentQrFormat format;
@@ -45,6 +48,7 @@ class PaymentQrData {
   final bool isQrIban;
   final bool isIbanChecksumValid;
   final String? detectedBankName;
+  final BankInfo? bankInfo;
 
   String get normalizedIban => iban.replaceAll(RegExp(r'\s+'), '').toUpperCase();
 

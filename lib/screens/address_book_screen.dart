@@ -241,12 +241,24 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  IbanInfoCard(
-                    iban: recipient.iban,
-                    bankName: recipient.bankName,
-                    isQrIban: IbanValidator.isSwissQrIban(recipient.iban),
-                    isChecksumValid: IbanValidator.isValid(recipient.iban),
-                    label: 'Gespeicherte Kontonummer (IBAN)',
+                  Builder(
+                    builder: (context) {
+                      final bank = widget.controller.lookupBankOffline(
+                        recipient.iban,
+                      );
+                      final bankLabel = bank.hasAddress
+                          ? '${bank.displayName} · ${bank.formattedAddress}'
+                          : (bank.hasBankName
+                              ? bank.displayName
+                              : recipient.bankName);
+                      return IbanInfoCard(
+                        iban: recipient.iban,
+                        bankName: bankLabel,
+                        isQrIban: IbanValidator.isSwissQrIban(recipient.iban),
+                        isChecksumValid: IbanValidator.isValid(recipient.iban),
+                        label: 'Gespeicherte Kontonummer (IBAN)',
+                      );
+                    },
                   ),
                   const SizedBox(height: 14),
                   TextField(

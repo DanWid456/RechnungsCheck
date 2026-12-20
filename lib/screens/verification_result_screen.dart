@@ -1,8 +1,7 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../models/online_check_result.dart';
+import '../models/bank_info.dart';
 import '../models/trusted_recipient.dart';
 import '../models/verification_result.dart';
 import '../services/iban_validator.dart';
@@ -28,17 +27,21 @@ class VerificationResultScreen extends StatefulWidget {
 class _VerificationResultScreenState extends State<VerificationResultScreen> {
   final TextEditingController _noteController = TextEditingController();
 
-  bool _checkedNameAndAddress = false;
-  bool _checkedAmountAndIban = false;
-  bool _checkedKnownControl = false;
+  bool _checkedConfirm = false;
+  bool _showNoteField = false;
   bool _showExtraDetails = false;
   bool _isSaving = false;
 
-  OnlineCheckResult _onlineResult = const OnlineCheckResult.idle();
+  late BankInfo _bankInfo;
+  bool _isLoadingOnlineBank = false;
+  String? _onlineBankMessage;
+  bool _onlineBankMessageIsError = false;
 
   @override
   void initState() {
     super.initState();
+    _bankInfo = widget.result.scannedData.bankInfo ??
+        widget.controller.lookupBankOffline(widget.result.scannedData.iban);
     if (widget.result.hasCriticalWarning && widget.controller.hapticWarnings) {
       HapticFeedback.heavyImpact();
     }
@@ -50,34 +53,32 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
     super.dispose();
   }
 
-  Future<void> _startOnlineCrossCheck() async {
+  Future<void> _lookupBankOnlineAnonymous() async {
     setState(() {
-      _onlineResult = const OnlineCheckResult.loading();
+      _isLoadingOnlineBank = true;
+      _onlineBankMessage = null;
+      _onlineBankMessageIsError = false;
     });
-    final res = await widget.controller.runOnlineCrossCheck(
-      widget.result.scannedData,
+
+    final res = await widget.controller.lookupBankOnlineAnonymous(
+      widget.result.scannedData.iban,
     );
+
     if (!mounted) return;
     setState(() {
-      _onlineResult = res;
+      _isLoadingOnlineBank = false;
+      if (res.bankInfo != null) {
+        _bankInfo = res.bankInfo!;
+        _onlineBankMessage =
+            'Bankdaten anonym über Bankcode «${_bankInfo.bankCode}» ergänzt '
+            '(Kontonummer wurde nicht übertragen).';
+        _onlineBankMessageIsError = false;
+      } else {
+        _onlineBankMessage =
+            res.error ?? 'Keine zusätzlichen Bankdaten gefunden.';
+        _onlineBankMessageIsError = true;
+      }
     });
-  }
-
-  Future<void> _openZefixInBrowser() async {
-    final query = Uri.encodeComponent(widget.result.scannedData.creditorName);
-    final uri = Uri.parse(
-      'https://www.zefix.ch/de/search/entity/list?name=$query',
-    );
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
-  Future<void> _openSearchChInBrowser() async {
-    final data = widget.result.scannedData;
-    final query = Uri.encodeComponent(
-      '${data.creditorName} ${data.creditorCity}'.trim(),
-    );
-    final uri = Uri.parse('https://tel.search.ch/?was=$query');
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   Future<void> _confirmAndAutoSaveNewRecipient() async {
@@ -85,13 +86,14 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
     await widget.controller.saveVerifiedRecipient(
       widget.result.scannedData,
       note: _noteController.text,
+      resolvedBankInfo: _bankInfo,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: AppColors.verifiedGreen,
         content: Text(
-          'Rechnung bestätigt. «${widget.result.scannedData.creditorName}» wurde automatisch lokal zur IBAN gemerkt.',
+          'Rechnung bestätigt. «${widget.result.scannedData.creditorName}» wurde lokal im Adressbuch gespeichert.',
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
       ),
@@ -154,6 +156,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
     await widget.controller.replaceRecipientIban(
       existing,
       widget.result.scannedData,
+      resolvedBankInfo: _bankInfo,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -173,6 +176,9 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
     final result = widget.result;
     final data = result.scannedData;
     final matched = result.matchedRecipient;
+    final canQueryOnlineBank =
+        (!_bankInfo.hasBankName || !_bankInfo.hasAddress) &&
+            _bankInfo.source != BankInfoSource.onlineAnonymous;
 
     return Scaffold(
       appBar: AppBar(
@@ -182,22 +188,21 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
             : AppColors.primary,
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 18, 18, 32),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [
-          // 1. Grosser Status-Banner
-          _StatusHeroBanner(result: result),
+          // 1. Kompakter Status-Banner
+          _CompactStatusBanner(result: result),
+          const SizedBox(height: 10),
 
-          const SizedBox(height: 16),
-
-          // 2. Bei IBAN-Alarm: Direkter Vergleich Alt vs. Neu!
+          // 2. Bei IBAN-Alarm: Direkter Vergleich Alt vs. Neu
           if (result.status == VerificationStatus.ibanMismatchAlarm &&
               matched != null) ...[
             _IbanComparisonAlarmCard(
               savedRecipient: matched,
               newIban: data.iban,
-              newBankName: data.detectedBankName,
+              newBankInfo: _bankInfo,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
           ],
 
           // 3. Bei Name-Mismatch: Gespeicherter Name vs. Neuer Name
@@ -206,14 +211,14 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
             Card(
               color: AppColors.warningAmberBg,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(16),
                 side: const BorderSide(
                   color: AppColors.warningAmberBorder,
                   width: 2,
                 ),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(18),
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -223,23 +228,23 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
                         fontSize: 13,
                         fontWeight: FontWeight.w800,
                         color: AppColors.warningAmber,
-                        letterSpacing: 0.8,
+                        letterSpacing: 0.6,
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 6),
                     Text(
-                      'Im Adressbuch gespeichert:\n${matched.name}',
+                      'Gespeichert: ${matched.name}',
                       style: const TextStyle(
-                        fontSize: 17,
+                        fontSize: 16,
                         fontWeight: FontWeight.w700,
                         color: AppColors.textPrimary,
                       ),
                     ),
-                    const Divider(height: 22),
+                    const SizedBox(height: 4),
                     Text(
-                      'Im aktuellen QR-Code:\n${data.creditorName}',
+                      'Aktueller QR-Code: ${data.creditorName}',
                       style: const TextStyle(
-                        fontSize: 17,
+                        fontSize: 16,
                         fontWeight: FontWeight.w800,
                         color: AppColors.warningAmber,
                       ),
@@ -248,34 +253,38 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
           ],
 
-          // 4. Automatische Offline-Sicherheitshinweise
+          // 4. Automatische Sicherheits-Hinweise (Auslandskonto, Fintech, ungültige Prüfziffer …)
           for (final notice in result.notices) ...[
             SecurityNoticeCard(notice: notice),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
           ],
 
-          // 5. Hauptkarte: Wer erhält das Geld wirklich?
+          // 5. Kompakte, gut lesbare Hauptkarte: Empfänger, Betrag, IBAN & Empfängerbank
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(15),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Expanded(
+                      const Expanded(
                         child: Text(
                           'Wer erhält das Geld?',
-                          style: Theme.of(context).textTheme.headlineSmall,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textSecondary,
+                          ),
                         ),
                       ),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
+                          horizontal: 9,
+                          vertical: 4,
                         ),
                         decoration: BoxDecoration(
                           color: AppColors.primaryLight,
@@ -284,7 +293,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
                         child: Text(
                           data.formatLabel,
                           style: const TextStyle(
-                            fontSize: 13,
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
                             color: AppColors.primary,
                           ),
@@ -292,47 +301,121 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  SeniorDataField(
-                    label: 'Empfänger (Name)',
-                    value: data.creditorName,
-                    icon: Icons.business_rounded,
+                  const SizedBox(height: 8),
+
+                  // Empfängername (gross & fett) + Adresse kompakt direkt darunter
+                  SelectableText(
+                    data.creditorName,
+                    style: const TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.textPrimary,
+                      height: 1.2,
+                    ),
                   ),
+                  if (data.formattedAddress.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 2),
+                          child: Icon(
+                            Icons.location_on_outlined,
+                            size: 18,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: SelectableText(
+                            data.singleLineAddress,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textSecondary,
+                              height: 1.3,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+
                   const SizedBox(height: 12),
-                  SeniorDataField(
-                    label: 'Adresse laut QR-Code',
-                    value: data.formattedAddress.isEmpty
-                        ? 'Keine Adresse im QR-Code enthalten'
-                        : data.formattedAddress,
-                    icon: Icons.location_on_outlined,
+
+                  // Betrag kompakt & klar hervorgehoben auf einer Zeile
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryLight,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: AppColors.primary.withValues(alpha: 0.35),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.payments_outlined,
+                          size: 22,
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Betrag',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                        const Spacer(),
+                        SelectableText(
+                          data.formattedAmount,
+                          style: const TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w900,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+
                   const SizedBox(height: 12),
-                  SeniorDataField(
-                    label: 'Betrag',
-                    value: data.formattedAmount,
-                    icon: Icons.payments_outlined,
-                    isHighlighted: true,
-                    highlightColor: AppColors.primary,
-                  ),
-                  const SizedBox(height: 12),
-                  IbanInfoCard(
+
+                  // IBAN + Bankname, Bank-Adresse, BIC & optionaler anonymer Online-Fallback
+                  _IbanAndBankPanel(
                     iban: data.iban,
-                    bankName: data.detectedBankName,
-                    isQrIban: data.isQrIban,
+                    bankInfo: _bankInfo,
                     isChecksumValid: data.isIbanChecksumValid,
                     isDanger:
                         result.status == VerificationStatus.ibanMismatchAlarm,
+                    creditorCountry: data.creditorCountry,
+                    canQueryOnlineBank: canQueryOnlineBank,
+                    isLoadingOnlineBank: _isLoadingOnlineBank,
+                    onlineBankMessage: _onlineBankMessage,
+                    onlineBankMessageIsError: _onlineBankMessageIsError,
+                    onQueryOnlineBank: _lookupBankOnlineAnonymous,
                   ),
-                  const SizedBox(height: 10),
+
+                  // Optionale Zusatzangaben (Referenz, Mitteilung, Zahlungspflichtiger)
+                  const SizedBox(height: 6),
                   InkWell(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(10),
                     onTap: () {
                       setState(() {
                         _showExtraDetails = !_showExtraDetails;
                       });
                     },
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
                       child: Row(
                         children: [
                           Icon(
@@ -340,14 +423,15 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
                                 ? Icons.expand_less
                                 : Icons.expand_more,
                             color: AppColors.primary,
+                            size: 22,
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
                           Text(
                             _showExtraDetails
-                                ? 'Weitere Angaben ausblenden'
-                                : 'Weitere Angaben (Referenz & Mitteilung)',
+                                ? 'Referenz & Mitteilung ausblenden'
+                                : 'Referenz & Mitteilung anzeigen',
                             style: const TextStyle(
-                              fontSize: 16,
+                              fontSize: 15,
                               fontWeight: FontWeight.w700,
                               color: AppColors.primary,
                             ),
@@ -357,65 +441,22 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
                     ),
                   ),
                   if (_showExtraDetails) ...[
-                    const SizedBox(height: 8),
-                    if (data.reference.isNotEmpty) ...[
-                      SeniorDataField(
-                        label: 'Referenz (${data.referenceType})',
-                        value: data.reference,
-                        isMonospace: true,
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    if (data.unstructuredMessage.isNotEmpty) ...[
-                      SeniorDataField(
-                        label: 'Mitteilung / Rechnungszweck',
-                        value: data.unstructuredMessage,
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    if (data.debtorName.isNotEmpty) ...[
-                      SeniorDataField(
-                        label: 'Zahlungspflichtiger (Sie)',
-                        value: data.debtorName,
-                      ),
-                      const SizedBox(height: 10),
-                    ],
-                    if (data.bic.isNotEmpty)
-                      SeniorDataField(
-                        label: 'BIC',
-                        value: data.bic,
-                        isMonospace: true,
-                      ),
-                    if (data.reference.isEmpty &&
-                        data.unstructuredMessage.isEmpty &&
-                        data.debtorName.isEmpty &&
-                        data.bic.isEmpty)
-                      const Text(
-                        'Keine weiteren Zusatzangaben im QR-Code enthalten.',
-                        style: TextStyle(
-                          fontSize: 15,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
+                    const SizedBox(height: 4),
+                    _ExtraDetailsBlock(
+                      referenceType: data.referenceType,
+                      reference: data.reference,
+                      message: data.unstructuredMessage,
+                      debtorName: data.debtorName,
+                    ),
                   ],
                 ],
               ),
             ),
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 12),
 
-          // 6. Transparente Online-Gegenprüfung (ZEFIX + geo.admin.ch)
-          _OnlineCrossCheckCard(
-            onlineResult: _onlineResult,
-            onStartCheck: _startOnlineCrossCheck,
-            onOpenZefix: _openZefixInBrowser,
-            onOpenSearchCh: _openSearchChInBrowser,
-          ),
-
-          const SizedBox(height: 18),
-
-          // 7. Geführte Sichtprüfung & Bestätigung (speichert automatisch im Hintergrund)
+          // 6. Kompakter Bestätigungs-Bereich direkt darunter!
           _buildActionSection(context, result),
         ],
       ),
@@ -432,52 +473,50 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
       return Card(
         color: AppColors.alarmRedBg,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: AppColors.alarmRedBorder, width: 2),
         ),
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(15),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
                 'Empfohlenes Vorgehen',
                 style: TextStyle(
-                  fontSize: 20,
+                  fontSize: 19,
                   fontWeight: FontWeight.w800,
                   color: AppColors.alarmRed,
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               const Text(
                 '1. Bezahlen Sie diese Rechnung vorerst NICHT.\n'
-                '2. Rufen Sie die Firma unter einer bereits bekannten Telefonnummer an '
-                '(nicht unter der Nummer auf dieser verdächtigen Rechnung).\n'
-                '3. Fragen Sie nach, ob sich die IBAN tatsächlich geändert hat.',
+                '2. Rufen Sie die Firma unter einer bereits bekannten Telefonnummer an.\n'
+                '3. Prüfen Sie, ob sich die IBAN wirklich geändert hat.',
                 style: TextStyle(
-                  fontSize: 16,
+                  fontSize: 15,
                   color: AppColors.textPrimary,
-                  height: 1.5,
+                  height: 1.45,
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: AppColors.alarmRed,
                 ),
                 onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.shield_outlined, size: 26),
+                icon: const Icon(Icons.shield_outlined, size: 24),
                 label: const Text('Nicht bezahlen – zurück'),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: AppColors.alarmRed,
                   side: const BorderSide(color: AppColors.alarmRed, width: 1.8),
                 ),
-                onPressed: _isSaving
-                    ? null
-                    : () => _confirmReplaceIban(matched),
+                onPressed:
+                    _isSaving ? null : () => _confirmReplaceIban(matched),
                 icon: const Icon(Icons.swap_horiz),
                 label: const Text('Neue IBAN wurde offiziell bestätigt'),
               ),
@@ -487,56 +526,44 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
       );
     }
 
-    // FALL B: BEKANNTER EMPFÄNGER (bewusste Kontrolle bleibt erhalten!)
+    // FALL B: BEKANNTER EMPFÄNGER
     if (result.status == VerificationStatus.verifiedMatch && matched != null) {
       return Card(
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(15),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Bewusste Kurz-Kontrolle',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Empfänger und Kontonummer stimmen mit Ihrem gespeicherten Eintrag vom '
-                '${formatSwissDate(matched.verifiedAt)} überein (${matched.checkCount}× bestätigt). '
-                'Bitte prüfen Sie dennoch kurz Betrag und Rechnung, damit nichts blind durchgewinkt wird.',
+                'Kurz-Kontrolle (geprüft am ${formatSwissDate(matched.verifiedAt)} · ${matched.checkCount}×)',
                 style: const TextStyle(
-                  fontSize: 16,
-                  color: AppColors.textSecondary,
-                  height: 1.45,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.verifiedGreen,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               _ChecklistTile(
-                value: _checkedKnownControl,
-                onChanged: (v) => setState(() => _checkedKnownControl = v),
+                value: _checkedConfirm,
+                onChanged: (v) => setState(() => _checkedConfirm = v),
                 title:
-                    'Ich habe Empfänger und Betrag (${data.formattedAmount}) mit der Papierrechnung verglichen.',
+                    'Empfänger und Betrag (${data.formattedAmount}) stimmen mit der Rechnung überein.',
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: _checkedKnownControl
+                  backgroundColor: _checkedConfirm
                       ? AppColors.verifiedGreen
                       : AppColors.border,
-                  foregroundColor: _checkedKnownControl
+                  foregroundColor: _checkedConfirm
                       ? Colors.white
                       : AppColors.textSecondary,
                 ),
-                onPressed: (_checkedKnownControl && !_isSaving)
+                onPressed: (_checkedConfirm && !_isSaving)
                     ? () => _confirmKnownRecipient(matched)
                     : null,
                 icon: const Icon(Icons.check_circle_outline, size: 26),
                 label: const Text('Rechnung bestätigen'),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Zurück zur Übersicht'),
               ),
             ],
           ),
@@ -548,25 +575,29 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
     if (result.status == VerificationStatus.nameMismatchWarning) {
       return Card(
         child: Padding(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.all(15),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Bitte genau prüfen',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 8),
               const Text(
-                'Diese IBAN ist bei Ihnen unter einem anderen Namen gespeichert. '
-                'Klären Sie ab, ob es sich z. B. um eine Tochterfirma oder eine Verrechnungsstelle handelt.',
+                'Bitte genau prüfen',
                 style: TextStyle(
-                  fontSize: 16,
-                  color: AppColors.textSecondary,
-                  height: 1.45,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textPrimary,
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 6),
+              const Text(
+                'Diese IBAN ist bei Ihnen unter einem anderen Namen gespeichert. '
+                'Klären Sie ab, ob es sich um eine Tochterfirma oder Verrechnungsstelle handelt.',
+                style: TextStyle(
+                  fontSize: 15,
+                  color: AppColors.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 12),
               FilledButton.icon(
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(Icons.arrow_back),
@@ -578,54 +609,73 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
       );
     }
 
-    // FALL D: NEUER EMPFÄNGER -> Bestätigen speichert Name/Adresse automatisch lokal zur IBAN!
-    final canConfirm = _checkedNameAndAddress &&
-        _checkedAmountAndIban &&
-        data.isIbanChecksumValid &&
-        !_isSaving;
+    // FALL D: NEUER EMPFÄNGER -> Kompakt mit 1 klarem Häkchen + optionaler Notiz
+    final canConfirm =
+        _checkedConfirm && data.isIbanChecksumValid && !_isSaving;
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(15),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Sichtprüfung & Bestätigung',
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 8),
             const Text(
-              'Vergleichen Sie die Angaben oben mit dem Briefkopf Ihrer Papierrechnung:',
+              'Prüfen & Bestätigen',
               style: TextStyle(
-                fontSize: 16,
-                color: AppColors.textSecondary,
-                height: 1.45,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textPrimary,
               ),
-            ),
-            const SizedBox(height: 14),
-            _ChecklistTile(
-              value: _checkedNameAndAddress,
-              onChanged: (v) => setState(() => _checkedNameAndAddress = v),
-              title:
-                  'Name und Adresse stimmen mit dem Briefkopf der Rechnung überein.',
             ),
             const SizedBox(height: 10),
             _ChecklistTile(
-              value: _checkedAmountAndIban,
-              onChanged: (v) => setState(() => _checkedAmountAndIban = v),
+              value: _checkedConfirm,
+              onChanged: (v) => setState(() => _checkedConfirm = v),
               title:
-                  'Betrag (${data.formattedAmount}) und Kontonummer sind plausibel.',
+                  'Empfänger, Betrag (${data.formattedAmount}) und Bank (${_bankInfo.displayName}) stimmen mit meiner Rechnung überein.',
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _noteController,
-              decoration: const InputDecoration(
-                labelText: 'Eigene Notiz (optional, z. B. Krankenkasse, Miete)',
-                prefixIcon: Icon(Icons.note_alt_outlined),
+            const SizedBox(height: 8),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() => _showNoteField = !_showNoteField),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _showNoteField
+                          ? Icons.remove_circle_outline
+                          : Icons.add_circle_outline,
+                      size: 18,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _showNoteField
+                          ? 'Notiz ausblenden'
+                          : 'Eigene Notiz hinzufügen (optional)',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 18),
+            if (_showNoteField) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _noteController,
+                decoration: const InputDecoration(
+                  labelText: 'Notiz (z. B. Krankenkasse, Miete)',
+                  prefixIcon: Icon(Icons.note_alt_outlined),
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
             FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor:
@@ -637,21 +687,16 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
               icon: const Icon(Icons.check_circle_outline, size: 26),
               label: const Text('Rechnung bestätigen'),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
               canConfirm
-                  ? 'Beim Bestätigen werden Name und Adresse automatisch lokal zur IBAN gemerkt (im Adressbuch jederzeit löschbar).'
-                  : 'Bitte setzen Sie oben beide Häkchen nach Ihrer Sichtprüfung. Beim Bestätigen wird der Empfänger automatisch lokal gemerkt.',
+                  ? 'Wird beim Bestätigen automatisch lokal im Adressbuch gemerkt (jederzeit löschbar).'
+                  : 'Bitte oben das Häkchen setzen, um die Rechnung zu bestätigen und im Adressbuch zu merken.',
               style: const TextStyle(
-                fontSize: 14,
+                fontSize: 13,
                 color: AppColors.textSecondary,
                 height: 1.35,
               ),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Abbrechen / Zurück'),
             ),
           ],
         ),
@@ -660,8 +705,8 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
   }
 }
 
-class _StatusHeroBanner extends StatelessWidget {
-  const _StatusHeroBanner({required this.result});
+class _CompactStatusBanner extends StatelessWidget {
+  const _CompactStatusBanner({required this.result});
 
   final VerificationResult result;
 
@@ -670,7 +715,7 @@ class _StatusHeroBanner extends StatelessWidget {
     final (title, subtitle, fg, bg, border, icon) = switch (result.status) {
       VerificationStatus.verifiedMatch => (
           'Bekannter & geprüfter Empfänger',
-          'Die Kontonummer (IBAN) stimmt genau mit Ihrem gespeicherten Eintrag überein.',
+          'Kontonummer (IBAN) stimmt mit Ihrem Adressbuch überein.',
           AppColors.verifiedGreen,
           AppColors.verifiedGreenBg,
           AppColors.verifiedGreenBorder,
@@ -678,7 +723,7 @@ class _StatusHeroBanner extends StatelessWidget {
         ),
       VerificationStatus.ibanMismatchAlarm => (
           'ACHTUNG! KONTONUMMER GEÄNDERT!',
-          'Dieser Empfänger ist bereits gespeichert – aber im QR-Code steht eine ANDERE IBAN! Mögliche gefälschte Rechnung!',
+          'Bekannter Empfänger, aber ANDERE IBAN im QR-Code – mögliche Fälschung!',
           AppColors.alarmRed,
           AppColors.alarmRedBg,
           AppColors.alarmRedBorder,
@@ -686,15 +731,15 @@ class _StatusHeroBanner extends StatelessWidget {
         ),
       VerificationStatus.nameMismatchWarning => (
           'Kontonummer bekannt – anderer Name!',
-          'Die IBAN kennen Sie bereits, aber der Name auf dieser Rechnung weicht deutlich ab.',
+          'Die IBAN ist gespeichert, aber der Empfängername weicht ab.',
           AppColors.warningAmber,
           AppColors.warningAmberBg,
           AppColors.warningAmberBorder,
           Icons.warning_amber_rounded,
         ),
       VerificationStatus.newRecipient => (
-          'Neuer Empfänger',
-          'Dieser Empfänger wurde noch nicht bestätigt. Bitte prüfen Sie Name, Adresse und IBAN anhand des Briefkopfs.',
+          'Neuer Empfänger – bitte prüfen',
+          'Vergleichen Sie Empfänger, Betrag und Bank mit Ihrer Papierrechnung.',
           AppColors.infoBlue,
           AppColors.infoBlueBg,
           AppColors.infoBlueBorder,
@@ -703,17 +748,17 @@ class _StatusHeroBanner extends StatelessWidget {
     };
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: border, width: 2.4),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: border, width: 2),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Icon(icon, size: 42, color: fg),
-          const SizedBox(width: 14),
+          Icon(icon, size: 34, color: fg),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -721,20 +766,20 @@ class _StatusHeroBanner extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 21,
+                    fontSize: 18,
                     fontWeight: FontWeight.w900,
                     color: fg,
-                    height: 1.25,
+                    height: 1.2,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 3),
                 Text(
                   subtitle,
                   style: const TextStyle(
-                    fontSize: 16,
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: AppColors.textPrimary,
-                    height: 1.4,
+                    height: 1.3,
                   ),
                 ),
               ],
@@ -746,38 +791,389 @@ class _StatusHeroBanner extends StatelessWidget {
   }
 }
 
+class _IbanAndBankPanel extends StatelessWidget {
+  const _IbanAndBankPanel({
+    required this.iban,
+    required this.bankInfo,
+    required this.isChecksumValid,
+    required this.isDanger,
+    required this.creditorCountry,
+    required this.canQueryOnlineBank,
+    required this.isLoadingOnlineBank,
+    required this.onlineBankMessage,
+    required this.onlineBankMessageIsError,
+    required this.onQueryOnlineBank,
+  });
+
+  final String iban;
+  final BankInfo bankInfo;
+  final bool isChecksumValid;
+  final bool isDanger;
+  final String creditorCountry;
+  final bool canQueryOnlineBank;
+  final bool isLoadingOnlineBank;
+  final String? onlineBankMessage;
+  final bool onlineBankMessageIsError;
+  final VoidCallback onQueryOnlineBank;
+
+  @override
+  Widget build(BuildContext context) {
+    final cleanCreditorCountry = creditorCountry.trim().toUpperCase();
+    final bothChLi =
+        (cleanCreditorCountry == 'CH' || cleanCreditorCountry == 'LI') &&
+            (bankInfo.countryCode == 'CH' || bankInfo.countryCode == 'LI');
+    final isForeignMismatch = cleanCreditorCountry.isNotEmpty &&
+        bankInfo.countryCode.isNotEmpty &&
+        cleanCreditorCountry != bankInfo.countryCode &&
+        !bothChLi;
+
+    final borderColor = isDanger || !isChecksumValid
+        ? AppColors.alarmRedBorder
+        : (isForeignMismatch || bankInfo.isCrossBorderFintech
+            ? AppColors.warningAmberBorder
+            : AppColors.border);
+    final bgColor = isDanger || !isChecksumValid
+        ? AppColors.alarmRedBg
+        : (isForeignMismatch || bankInfo.isCrossBorderFintech
+            ? AppColors.warningAmberBg
+            : AppColors.background);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: borderColor,
+          width: isDanger || !isChecksumValid || isForeignMismatch ? 2 : 1.3,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.account_balance,
+                size: 18,
+                color: isDanger ? AppColors.alarmRed : AppColors.textSecondary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'KONTONUMMER (IBAN) & EMPFÄNGERBANK',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                    color:
+                        isDanger ? AppColors.alarmRed : AppColors.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SelectableText(
+            IbanValidator.format(iban),
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w800,
+              fontFamily: 'monospace',
+              letterSpacing: 0.7,
+              color: isDanger ? AppColors.alarmRed : AppColors.textPrimary,
+              height: 1.3,
+            ),
+          ),
+          const Divider(height: 18),
+
+          // Ermittelte Bank + Bank-Adresse direkt aus der IBAN!
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.assured_workload_outlined,
+                size: 22,
+                color: isForeignMismatch
+                    ? AppColors.alarmRed
+                    : AppColors.primary,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      bankInfo.displayName,
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.textPrimary,
+                        height: 1.25,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      bankInfo.hasAddress
+                          ? '${bankInfo.formattedAddress} · ${bankInfo.countryName}'
+                          : 'Land der Bank: ${bankInfo.countryName} (${bankInfo.countryCode})',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: isForeignMismatch
+                            ? AppColors.alarmRed
+                            : AppColors.textSecondary,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _CompactTag(
+                text: '${bankInfo.countryName} (${bankInfo.countryCode})',
+                fg: isForeignMismatch
+                    ? AppColors.alarmRed
+                    : AppColors.primary,
+                bg: isForeignMismatch ? Colors.white : AppColors.primaryLight,
+              ),
+              if (bankInfo.bic.isNotEmpty)
+                _CompactTag(
+                  text: 'BIC: ${bankInfo.bic}',
+                  fg: AppColors.textSecondary,
+                  bg: Colors.white,
+                ),
+              if (bankInfo.bankCode.isNotEmpty)
+                _CompactTag(
+                  text: 'Code: ${bankInfo.bankCode}',
+                  fg: AppColors.textSecondary,
+                  bg: Colors.white,
+                ),
+              if (bankInfo.isQrIban)
+                const _CompactTag(
+                  text: 'QR-IBAN',
+                  fg: AppColors.primary,
+                  bg: AppColors.primaryLight,
+                ),
+              if (!isChecksumValid)
+                const _CompactTag(
+                  text: 'Prüfziffer ungültig!',
+                  fg: Colors.white,
+                  bg: AppColors.alarmRed,
+                ),
+            ],
+          ),
+
+          // Option B: Anonyme Online-Bankabfrage nur wenn Name oder Ort/Adresse offline fehlt
+          if (canQueryOnlineBank || isLoadingOnlineBank) ...[
+            const SizedBox(height: 10),
+            if (isLoadingOnlineBank)
+              const Row(
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                  ),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Bankcode wird anonym abgefragt …',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            else
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: onQueryOnlineBank,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(double.infinity, 44),
+                      textStyle: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    icon: const Icon(Icons.travel_explore, size: 18),
+                    label: const Text('Bank-Ort & Details online abfragen (anonym)'),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Sendet nur Land & Bankcode – niemals Ihre Kontonummer.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+
+          if (onlineBankMessage != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              onlineBankMessage!,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: onlineBankMessageIsError
+                    ? AppColors.warningAmber
+                    : AppColors.verifiedGreen,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ExtraDetailsBlock extends StatelessWidget {
+  const _ExtraDetailsBlock({
+    required this.referenceType,
+    required this.reference,
+    required this.message,
+    required this.debtorName,
+  });
+
+  final String referenceType;
+  final String reference;
+  final String message;
+  final String debtorName;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasAny =
+        reference.isNotEmpty || message.isNotEmpty || debtorName.isNotEmpty;
+    if (!hasAny) {
+      return const Text(
+        'Keine weiteren Zusatzangaben im QR-Code enthalten.',
+        style: TextStyle(fontSize: 14, color: AppColors.textSecondary),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (reference.isNotEmpty) ...[
+            Text(
+              'Referenz${referenceType.isNotEmpty ? ' ($referenceType)' : ''}:',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            SelectableText(
+              reference,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            if (message.isNotEmpty || debtorName.isNotEmpty)
+              const SizedBox(height: 8),
+          ],
+          if (message.isNotEmpty) ...[
+            const Text(
+              'Mitteilung / Rechnungszweck:',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            SelectableText(
+              message,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            if (debtorName.isNotEmpty) const SizedBox(height: 8),
+          ],
+          if (debtorName.isNotEmpty) ...[
+            const Text(
+              'Zahlungspflichtiger:',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            Text(
+              debtorName,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _IbanComparisonAlarmCard extends StatelessWidget {
   const _IbanComparisonAlarmCard({
     required this.savedRecipient,
     required this.newIban,
-    this.newBankName,
+    required this.newBankInfo,
   });
 
   final TrustedRecipient savedRecipient;
   final String newIban;
-  final String? newBankName;
+  final BankInfo newBankInfo;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.alarmRedBorder, width: 2.5),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.alarmRedBorder, width: 2.2),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Row(
             children: [
-              Icon(Icons.compare_arrows, color: AppColors.alarmRed, size: 26),
+              Icon(Icons.compare_arrows, color: AppColors.alarmRed, size: 24),
               SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'KONTONUMMERN-VERGLEICH',
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: 14,
                     fontWeight: FontWeight.w900,
                     color: AppColors.alarmRed,
                     letterSpacing: 0.6,
@@ -786,10 +1182,10 @@ class _IbanComparisonAlarmCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: AppColors.verifiedGreenBg,
               borderRadius: BorderRadius.circular(12),
@@ -799,25 +1195,25 @@ class _IbanComparisonAlarmCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'IHRE GESPEICHERTE IBAN (geprüft am ${formatSwissDate(savedRecipient.verifiedAt)}):',
+                  'GESPEICHERTE IBAN (geprüft am ${formatSwissDate(savedRecipient.verifiedAt)}):',
                   style: const TextStyle(
-                    fontSize: 13,
+                    fontSize: 12,
                     fontWeight: FontWeight.w800,
                     color: AppColors.verifiedGreen,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 SelectableText(
                   IbanValidator.format(savedRecipient.iban),
                   style: const TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 18,
+                    fontSize: 17,
                     fontWeight: FontWeight.w800,
                     color: AppColors.textPrimary,
                   ),
                 ),
                 if (savedRecipient.bankName.isNotEmpty) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 2),
                   Text(
                     savedRecipient.bankName,
                     style: const TextStyle(
@@ -830,14 +1226,14 @@ class _IbanComparisonAlarmCard extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: AppColors.alarmRedBg,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppColors.alarmRedBorder, width: 2),
+              border: Border.all(color: AppColors.alarmRedBorder, width: 1.8),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -845,32 +1241,32 @@ class _IbanComparisonAlarmCard extends StatelessWidget {
                 const Text(
                   'NEUE, ABWEICHENDE IBAN IM QR-CODE:',
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 12,
                     fontWeight: FontWeight.w900,
                     color: AppColors.alarmRed,
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 SelectableText(
                   IbanValidator.format(newIban),
                   style: const TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 18,
+                    fontSize: 17,
                     fontWeight: FontWeight.w900,
                     color: AppColors.alarmRed,
                   ),
                 ),
-                if (newBankName != null && newBankName!.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    newBankName!,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.alarmRed,
-                    ),
+                const SizedBox(height: 2),
+                Text(
+                  newBankInfo.hasAddress
+                      ? '${newBankInfo.displayName} · ${newBankInfo.formattedAddress}'
+                      : '${newBankInfo.displayName} (${newBankInfo.countryName})',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.alarmRed,
                   ),
-                ],
+                ),
               ],
             ),
           ),
@@ -880,456 +1276,8 @@ class _IbanComparisonAlarmCard extends StatelessWidget {
   }
 }
 
-class _OnlineCrossCheckCard extends StatelessWidget {
-  const _OnlineCrossCheckCard({
-    required this.onlineResult,
-    required this.onStartCheck,
-    required this.onOpenZefix,
-    required this.onOpenSearchCh,
-  });
-
-  final OnlineCheckResult onlineResult;
-  final VoidCallback onStartCheck;
-  final VoidCallback onOpenZefix;
-  final VoidCallback onOpenSearchCh;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(
-                  Icons.travel_explore_rounded,
-                  size: 28,
-                  color: AppColors.primary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Online-Gegenprüfung (optional)',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Sucht öffentlich im Schweizer Handelsregister (ZEFIX inkl. offizieller Domizil-Adresse) '
-              'und im Adressregister (geo.admin.ch) und zeigt Ihnen alle gefundenen Einträge direkt an.\n'
-              'Datenschutz: IBAN, Betrag und Referenz werden NIEMALS übertragen.',
-              style: TextStyle(
-                fontSize: 15,
-                color: AppColors.textSecondary,
-                height: 1.45,
-              ),
-            ),
-            const SizedBox(height: 14),
-            if (onlineResult.state == OnlineCheckState.loading) ...[
-              const Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Column(
-                    children: [
-                      CircularProgressIndicator(strokeWidth: 3.5),
-                      SizedBox(height: 12),
-                      Text(
-                        'Suche in ZEFIX & geo.admin.ch …',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ] else ...[
-              if (onlineResult.state != OnlineCheckState.idle) ...[
-                _OnlineResultBox(result: onlineResult),
-                const SizedBox(height: 12),
-              ],
-              OutlinedButton.icon(
-                onPressed: onStartCheck,
-                icon: const Icon(Icons.search_rounded, size: 24),
-                label: Text(
-                  onlineResult.state == OnlineCheckState.idle
-                      ? 'Name & Adresse online gegenprüfen'
-                      : 'Online-Gegenprüfung erneut starten',
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton.icon(
-                      onPressed: onOpenZefix,
-                      icon: const Icon(Icons.open_in_new, size: 18),
-                      label: const Text('ZEFIX öffnen'),
-                    ),
-                  ),
-                  Expanded(
-                    child: TextButton.icon(
-                      onPressed: onOpenSearchCh,
-                      icon: const Icon(Icons.phone_in_talk_outlined, size: 18),
-                      label: const Text('Telefon suchen'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _OnlineResultBox extends StatelessWidget {
-  const _OnlineResultBox({required this.result});
-
-  final OnlineCheckResult result;
-
-  @override
-  Widget build(BuildContext context) {
-    final (fg, bg, border, icon) = switch (result.state) {
-      OnlineCheckState.verified => (
-          AppColors.verifiedGreen,
-          AppColors.verifiedGreenBg,
-          AppColors.verifiedGreenBorder,
-          Icons.check_circle_rounded,
-        ),
-      OnlineCheckState.partialOrUncertain => (
-          AppColors.infoBlue,
-          AppColors.infoBlueBg,
-          AppColors.infoBlueBorder,
-          Icons.info_rounded,
-        ),
-      OnlineCheckState.warning => (
-          AppColors.alarmRed,
-          AppColors.alarmRedBg,
-          AppColors.alarmRedBorder,
-          Icons.warning_rounded,
-        ),
-      OnlineCheckState.error => (
-          AppColors.warningAmber,
-          AppColors.warningAmberBg,
-          AppColors.warningAmberBorder,
-          Icons.wifi_off_rounded,
-        ),
-      _ => (
-          AppColors.infoBlue,
-          AppColors.infoBlueBg,
-          AppColors.infoBlueBorder,
-          Icons.info_outline,
-        ),
-    };
-
-    final company = result.companyFinding;
-    final address = result.addressFinding;
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: border, width: 1.8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: fg, size: 26),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  result.headline,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    color: fg,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            result.details,
-            style: const TextStyle(
-              fontSize: 15,
-              color: AppColors.textPrimary,
-              height: 1.4,
-            ),
-          ),
-
-          // ZEFIX-Details transparent anzeigen
-          if (company != null) ...[
-            const Divider(height: 22),
-            _ZefixFindingSection(finding: company),
-          ],
-
-          // geo.admin.ch-Details transparent anzeigen
-          if (address != null) ...[
-            const Divider(height: 22),
-            _GeoAdminFindingSection(finding: address),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ZefixFindingSection extends StatelessWidget {
-  const _ZefixFindingSection({required this.finding});
-
-  final CompanyCheckFinding finding;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = finding.isInactiveWarning
-        ? AppColors.alarmRed
-        : (finding.foundInRegister && finding.isActive
-            ? AppColors.verifiedGreen
-            : AppColors.textSecondary);
-    final icon = finding.isInactiveWarning
-        ? Icons.dangerous
-        : (finding.foundInRegister && finding.isActive
-            ? Icons.check_circle
-            : Icons.help_outline);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, color: color, size: 22),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Handelsregister (ZEFIX)',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (finding.searchQuery.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(
-            'Gesucht nach: «${finding.searchQuery}»',
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textSecondary,
-            ),
-          ),
-        ],
-        const SizedBox(height: 6),
-        Text(
-          finding.summary,
-          style: const TextStyle(
-            fontSize: 15,
-            color: AppColors.textPrimary,
-            height: 1.35,
-          ),
-        ),
-        if (finding.candidates.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text(
-            finding.candidates.length == 1
-                ? 'Gefundener Eintrag im Handelsregister:'
-                : 'Gefundene Einträge im Handelsregister (${finding.candidates.length}):',
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 6),
-          for (final c in finding.candidates) ...[
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: c.isInactiveWarning
-                      ? AppColors.alarmRedBorder
-                      : AppColors.border,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    c.name,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      _MiniTag(
-                        text: c.statusLabel,
-                        fg: c.isInactiveWarning
-                            ? AppColors.alarmRed
-                            : (c.isActive
-                                ? AppColors.verifiedGreen
-                                : AppColors.textSecondary),
-                        bg: c.isInactiveWarning
-                            ? AppColors.alarmRedBg
-                            : (c.isActive
-                                ? AppColors.verifiedGreenBg
-                                : AppColors.background),
-                      ),
-                      if (c.legalSeat.isNotEmpty)
-                        _MiniTag(
-                          text: 'Sitz: ${c.legalSeat}',
-                          fg: AppColors.primary,
-                          bg: AppColors.primaryLight,
-                        ),
-                      if (c.uid.isNotEmpty)
-                        _MiniTag(
-                          text: c.uid,
-                          fg: AppColors.textSecondary,
-                          bg: AppColors.background,
-                        ),
-                    ],
-                  ),
-                  if (c.registeredAddress.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      'Offizielle Register-Adresse:\n${c.registeredAddress}',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ],
-      ],
-    );
-  }
-}
-
-class _GeoAdminFindingSection extends StatelessWidget {
-  const _GeoAdminFindingSection({required this.finding});
-
-  final AddressCheckFinding finding;
-
-  @override
-  Widget build(BuildContext context) {
-    final isOk = finding.existsInRegister || finding.plzOrCityVerified;
-    final color = isOk ? AppColors.verifiedGreen : AppColors.warningAmber;
-    final icon = isOk ? Icons.check_circle : Icons.help_outline;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, color: color, size: 22),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Adressregister (geo.admin.ch)',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (finding.searchQuery.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(
-            'Gesucht nach: «${finding.searchQuery}»',
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textSecondary,
-            ),
-          ),
-        ],
-        const SizedBox(height: 6),
-        Text(
-          finding.summary,
-          style: const TextStyle(
-            fontSize: 15,
-            color: AppColors.textPrimary,
-            height: 1.35,
-          ),
-        ),
-        if (finding.returnedLabels.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Antwort vom Adressregister:',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                for (final label in finding.returnedLabels)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      '• $label',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _MiniTag extends StatelessWidget {
-  const _MiniTag({
+class _CompactTag extends StatelessWidget {
+  const _CompactTag({
     required this.text,
     required this.fg,
     required this.bg,
@@ -1342,16 +1290,16 @@ class _MiniTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: fg.withValues(alpha: 0.3)),
       ),
       child: Text(
         text,
         style: TextStyle(
-          fontSize: 12,
+          fontSize: 13,
           fontWeight: FontWeight.w700,
           color: fg,
         ),
@@ -1374,38 +1322,35 @@ class _ChecklistTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(12),
       onTap: () => onChanged(!value),
       child: Container(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
         decoration: BoxDecoration(
           color: value ? AppColors.verifiedGreenBg : AppColors.background,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: value ? AppColors.verifiedGreenBorder : AppColors.border,
             width: 1.6,
           ),
         ),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Checkbox(
               value: value,
               onChanged: (v) => onChanged(v ?? false),
               activeColor: AppColors.verifiedGreen,
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
-                    height: 1.35,
-                  ),
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                  height: 1.3,
                 ),
               ),
             ),

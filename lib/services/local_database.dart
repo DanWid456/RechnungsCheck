@@ -8,7 +8,7 @@ import 'recipient_matcher.dart';
 
 class LocalDatabase {
   static const _dbName = 'rechnungs_check.db';
-  static const _dbVersion = 1;
+  static const _dbVersion = 2;
 
   static const _recipientsTable = 'trusted_recipients';
   static const _historyTable = 'scan_history';
@@ -48,9 +48,17 @@ class LocalDatabase {
             iban TEXT NOT NULL,
             formatted_amount TEXT NOT NULL,
             status TEXT NOT NULL,
-            scanned_at INTEGER NOT NULL
+            scanned_at INTEGER NOT NULL,
+            raw_payload TEXT NOT NULL DEFAULT ''
           )
         ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute(
+            "ALTER TABLE $_historyTable ADD COLUMN raw_payload TEXT NOT NULL DEFAULT ''",
+          );
+        }
       },
     );
     return _db!;

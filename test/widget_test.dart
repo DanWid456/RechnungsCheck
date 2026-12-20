@@ -2,15 +2,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rechnungs_check/app.dart';
 import 'package:rechnungs_check/screens/verification_result_screen.dart';
+import 'package:rechnungs_check/services/bank_directory_service.dart';
 import 'package:rechnungs_check/state/app_controller.dart';
 
 import 'test_qr_samples.dart';
 
 void main() {
   testWidgets(
-      'Streamlined HomeScreen, per-item history delete, auto-save on confirm, IBAN alarm, and smaller font toggle',
+      'Reopen history entry to confirm later, compact IBAN bank card, IBAN alarm, per-item delete, and smaller font toggle',
       (WidgetTester tester) async {
-    final controller = AppController(enablePersistence: false);
+    final bankDirectory = BankDirectoryService();
+    final controller = AppController(
+      enablePersistence: false,
+      bankDirectory: bankDirectory,
+    );
     await controller.initialize();
 
     await tester.pumpWidget(RechnungsCheckApp(controller: controller));
@@ -23,14 +28,13 @@ void main() {
     expect(find.textContaining('Sehen Sie sofort'), findsNothing);
     expect(find.textContaining('geprüfte Empfänger'), findsNothing);
 
-    // 1. Scan simulieren (Swisscom)
+    // 1. Scan simulieren (Swisscom), aber noch NICHT bestätigen -> erscheint unter «Letzte Prüfungen» als «Offen»
     final scan1 = await controller.inspectQrPayload(
       TestQrSamples.samples[0].payload,
     );
     expect(scan1.result, isNotNull);
     await tester.pumpAndSettle();
 
-    // Verlaufseintrag erscheint auf Startseite mit eigenem Lösch-Button
     final homeScrollable = find
         .descendant(
           of: find.byType(ListView),
@@ -38,49 +42,36 @@ void main() {
         )
         .first;
     await tester.scrollUntilVisible(
-      find.text('Letzte Prüfungen'),
+      find.text('Antippen zum Prüfen & Bestätigen'),
       300,
       scrollable: homeScrollable,
     );
-    expect(find.text('Letzte Prüfungen'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.byTooltip('Eintrag löschen'),
-      300,
-      scrollable: homeScrollable,
-    );
+    await tester.drag(homeScrollable, const Offset(0, -150));
+    await tester.pumpAndSettle();
     expect(find.text('Swisscom (Schweiz) AG'), findsOneWidget);
-    expect(find.byTooltip('Eintrag löschen'), findsOneWidget);
+    expect(find.text('Offen'), findsOneWidget);
+    expect(find.text('Antippen zum Prüfen & Bestätigen'), findsOneWidget);
 
-    // Ergebnis-Screen über den echten Navigator öffnen und Rechnung bestätigen
-    final navigator = Navigator.of(
-      tester.element(find.text('Rechnungs-Check')),
-    );
-    navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => VerificationResultScreen(
-          controller: controller,
-          result: scan1.result!,
-        ),
-      ),
-    );
+    // Verlaufseintrag ANKLICKEN -> öffnet die kompakte Prüfansicht erneut, ohne Duplikat im Verlauf!
+    await tester.tap(find.text('Antippen zum Prüfen & Bestätigen'));
     await tester.pumpAndSettle();
 
+    expect(find.text('Prüfergebnis'), findsOneWidget);
+    // Keine alte ZEFIX-/Adress-Suche mehr vorhanden
+    expect(find.textContaining('Online-Gegenprüfung'), findsNothing);
+    // Bank-Info aus dem Offline-Verzeichnis ist sichtbar!
+    expect(find.textContaining('KONTONUMMER (IBAN) & EMPFÄNGERBANK'), findsOneWidget);
+
+    // Jetzt kompakt mit 1 Häkchen bestätigen -> speichert automatisch lokal im Adressbuch
     final resultScrollable = find
         .descendant(
           of: find.byType(ListView),
           matching: find.byType(Scrollable),
         )
         .first;
-    final check1 = find.text(
-      'Name und Adresse stimmen mit dem Briefkopf der Rechnung überein.',
-    );
-    await tester.scrollUntilVisible(check1, 300, scrollable: resultScrollable);
-    await tester.tap(check1);
-    await tester.pumpAndSettle();
-
-    final check2 = find.textContaining('Betrag (CHF 89.90) und Kontonummer');
-    await tester.scrollUntilVisible(check2, 300, scrollable: resultScrollable);
-    await tester.tap(check2);
+    final check = find.textContaining('Empfänger, Betrag (CHF 89.90) und Bank');
+    await tester.scrollUntilVisible(check, 300, scrollable: resultScrollable);
+    await tester.tap(check);
     await tester.pumpAndSettle();
 
     final confirmBtn = find.text('Rechnung bestätigen');
@@ -92,11 +83,12 @@ void main() {
     await tester.tap(confirmBtn);
     await tester.pumpAndSettle();
 
-    // Nach dem Bestätigen kehrt der Navigator sauber zur Startseite zurück
-    // und der Empfänger wurde automatisch im Hintergrund zur IBAN gespeichert.
+    // Zurück auf der Startseite: Empfänger im Adressbuch, Status im Verlauf ist nun «Bestätigt», KEIN Duplikat!
     expect(find.text('Rechnungs-Check'), findsOneWidget);
     expect(controller.recipients.length, 1);
     expect(controller.recipients.first.name, 'Swisscom (Schweiz) AG');
+    expect(controller.history.length, 1);
+    expect(find.text('Bestätigt'), findsOneWidget);
 
     // 2. Zweiter Scan mit geänderter IBAN -> Betrugs-Alarm!
     final scan2 = await controller.inspectQrPayload(
@@ -104,6 +96,9 @@ void main() {
     );
     expect(scan2.result, isNotNull);
 
+    final navigator = Navigator.of(
+      tester.element(find.text('Rechnungs-Check')),
+    );
     navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => VerificationResultScreen(
@@ -115,7 +110,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ACHTUNG! KONTONUMMER GEÄNDERT!'), findsOneWidget);
 
-    // Zurück zur Startseite
     navigator.pop();
     await tester.pumpAndSettle();
 

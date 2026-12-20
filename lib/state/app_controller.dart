@@ -1,30 +1,30 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../models/online_check_result.dart';
+import '../models/bank_info.dart';
 import '../models/payment_qr_data.dart';
 import '../models/scan_history_entry.dart';
 import '../models/trusted_recipient.dart';
 import '../models/verification_result.dart';
+import '../services/bank_directory_service.dart';
 import '../services/iban_validator.dart';
 import '../services/local_database.dart';
-import '../services/online_verification_service.dart';
 import '../services/qr_bill_parser.dart';
 import '../services/recipient_matcher.dart';
 
 class AppController extends ChangeNotifier {
   AppController({
     LocalDatabase? database,
-    OnlineVerificationService? onlineService,
+    BankDirectoryService? bankDirectory,
     this.enablePersistence = true,
   })  : _database = database ?? LocalDatabase(),
-        _onlineService = onlineService ?? OnlineVerificationService();
+        _bankDirectory = bankDirectory ?? BankDirectoryService.instance;
 
   static const _prefCompactText = 'compact_text';
   static const _prefHapticWarnings = 'haptic_warnings';
 
   final LocalDatabase _database;
-  final OnlineVerificationService _onlineService;
+  final BankDirectoryService _bankDirectory;
   final bool enablePersistence;
 
   List<TrustedRecipient> _recipients = const [];
@@ -40,6 +40,7 @@ class AppController extends ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get compactText => _compactText;
   bool get hapticWarnings => _hapticWarnings;
+  BankDirectoryService get bankDirectory => _bankDirectory;
 
   /// Standard ist bereits gross und gut lesbar (1.0).
   /// Mit «Kleinere Schrift» wird kompakt auf 0.86 skaliert.
@@ -48,6 +49,8 @@ class AppController extends ChangeNotifier {
   Future<void> initialize() async {
     _isLoading = true;
     notifyListeners();
+
+    await _bankDirectory.ensureLoaded();
 
     if (enablePersistence) {
       try {
@@ -83,11 +86,22 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  /// Prüft, ob eine IBAN aktuell im persönlichen Adressbuch bestätigt/gespeichert ist.
+  bool isIbanSavedInAddressBook(String iban) {
+    final clean = IbanValidator.normalize(iban);
+    if (clean.isEmpty) return false;
+    return _recipients.any((r) => IbanValidator.normalize(r.iban) == clean);
+  }
+
   /// Parst einen QR-Code, gleicht ihn mit dem Adressbuch ab und protokolliert den Scan lokal.
   Future<({VerificationResult? result, String? error})> inspectQrPayload(
     String rawPayload,
   ) async {
-    final parsed = QrBillParser.parse(rawPayload);
+    await _bankDirectory.ensureLoaded();
+    final parsed = QrBillParser.parse(
+      rawPayload,
+      bankDirectory: _bankDirectory,
+    );
     if (!parsed.isSuccess || parsed.data == null) {
       return (result: null, error: parsed.errorMessage ?? 'Unbekannter QR-Code');
     }
@@ -102,6 +116,7 @@ class AppController extends ChangeNotifier {
       formattedAmount: data.formattedAmount,
       status: result.status,
       scannedAt: DateTime.now(),
+      rawPayload: rawPayload,
     );
 
     if (enablePersistence) {
@@ -115,12 +130,43 @@ class AppController extends ChangeNotifier {
     return (result: result, error: null);
   }
 
+  /// Öffnet einen bestehenden Verlaufseintrag erneut gegen den aktuellen Stand des Adressbuchs
+  /// (ohne einen doppelten Verlaufseintrag anzulegen), damit er nachträglich geprüft & bestätigt werden kann.
+  Future<({VerificationResult? result, String? error})> reopenHistoryEntry(
+    ScanHistoryEntry entry,
+  ) async {
+    if (!entry.canReopen) {
+      return (
+        result: null,
+        error:
+            'Dieser ältere Eintrag enthält noch keine vollständigen QR-Daten. Bitte die Rechnung erneut scannen.',
+      );
+    }
+    await _bankDirectory.ensureLoaded();
+    final parsed = QrBillParser.parse(
+      entry.rawPayload,
+      bankDirectory: _bankDirectory,
+    );
+    if (!parsed.isSuccess || parsed.data == null) {
+      return (
+        result: null,
+        error: parsed.errorMessage ?? 'Eintrag konnte nicht wiederhergestellt werden.',
+      );
+    }
+    final result = RecipientMatcher.match(parsed.data!, _recipients);
+    return (result: result, error: null);
+  }
+
   /// Speichert Name & Adresse automatisch zur IBAN im lokalen Adressbuch (jederzeit löschbar).
   Future<TrustedRecipient> saveVerifiedRecipient(
     PaymentQrData data, {
     String note = '',
+    BankInfo? resolvedBankInfo,
   }) async {
     final now = DateTime.now();
+    final bankInfo = resolvedBankInfo ??
+        data.bankInfo ??
+        _bankDirectory.lookupOffline(data.iban);
     final recipient = TrustedRecipient(
       name: data.creditorName.trim(),
       normalizedName: RecipientMatcher.normalizeName(data.creditorName),
@@ -131,7 +177,7 @@ class AppController extends ChangeNotifier {
       country: data.creditorCountry.trim().isEmpty
           ? data.ibanCountryCode
           : data.creditorCountry.trim(),
-      bankName: data.detectedBankName ?? IbanValidator.countryName(data.iban),
+      bankName: bankInfo.shortSummary,
       note: note.trim(),
       verifiedAt: now,
       lastCheckedAt: now,
@@ -213,10 +259,14 @@ class AppController extends ChangeNotifier {
   /// Ersetzt nach ausdrücklicher Doppelbestätigung die IBAN eines bestehenden Empfängers.
   Future<void> replaceRecipientIban(
     TrustedRecipient existing,
-    PaymentQrData newData,
-  ) async {
+    PaymentQrData newData, {
+    BankInfo? resolvedBankInfo,
+  }) async {
     if (existing.id == null) return;
     final now = DateTime.now();
+    final bankInfo = resolvedBankInfo ??
+        newData.bankInfo ??
+        _bankDirectory.lookupOffline(newData.iban);
     final updated = existing.copyWith(
       iban: newData.normalizedIban,
       street: newData.streetLine.isNotEmpty ? newData.streetLine : existing.street,
@@ -227,7 +277,7 @@ class AppController extends ChangeNotifier {
       country: newData.creditorCountry.isNotEmpty
           ? newData.creditorCountry
           : existing.country,
-      bankName: newData.detectedBankName ?? IbanValidator.countryName(newData.iban),
+      bankName: bankInfo.shortSummary,
       verifiedAt: now,
       lastCheckedAt: now,
       checkCount: existing.checkCount + 1,
@@ -246,6 +296,7 @@ class AppController extends ChangeNotifier {
   }) async {
     final cleanIban = IbanValidator.normalize(iban);
     final now = DateTime.now();
+    final bankInfo = _bankDirectory.lookupOffline(cleanIban);
     final recipient = TrustedRecipient(
       name: name.trim(),
       normalizedName: RecipientMatcher.normalizeName(name),
@@ -254,9 +305,7 @@ class AppController extends ChangeNotifier {
       postalCode: postalCode.trim(),
       city: city.trim(),
       country: country.trim().toUpperCase(),
-      bankName:
-          IbanValidator.lookupSwissBankName(cleanIban) ??
-          IbanValidator.countryName(cleanIban),
+      bankName: bankInfo.shortSummary,
       note: note.trim(),
       verifiedAt: now,
       lastCheckedAt: now,
@@ -316,15 +365,15 @@ class AppController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Startet auf ausdrücklichen Wunsch des Nutzers die Online-Gegenprüfung von Name & Adresse.
-  /// IBAN, Betrag und Referenz werden NICHT übergeben.
-  Future<OnlineCheckResult> runOnlineCrossCheck(PaymentQrData data) {
-    return _onlineService.verifyNameAndAddress(
-      creditorName: data.creditorName,
-      street: data.streetLine,
-      postalCode: data.creditorPostalCode,
-      city: data.creditorCity,
-      country: data.creditorCountry,
-    );
+  /// Sofortige lokale Bank-Erkennung (Name, Adresse, BIC, Land) anhand der IBAN.
+  BankInfo lookupBankOffline(String iban) {
+    return _bankDirectory.lookupOffline(iban);
+  }
+
+  /// Optionaler anonymer Online-Fallback für unbekannte/unvollständige Auslands-Bankcodes.
+  /// Sendet NIEMALS die echte Kontonummer – nur Land + Bankcode + Nullen.
+  Future<({BankInfo? bankInfo, String? error, String? sentAnonymizedIban})>
+      lookupBankOnlineAnonymous(String iban) {
+    return _bankDirectory.lookupOnlineAnonymous(iban);
   }
 }

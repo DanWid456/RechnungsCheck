@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/scan_history_entry.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import 'address_book_screen.dart';
@@ -60,6 +61,33 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
+  Future<void> _openHistoryEntry(ScanHistoryEntry entry) async {
+    final reopened = await widget.controller.reopenHistoryEntry(entry);
+    if (!mounted) return;
+
+    if (reopened.error != null || reopened.result == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.warningAmber,
+          content: Text(
+            reopened.error ?? 'Eintrag konnte nicht geöffnet werden.',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+        ),
+      );
+      return;
+    }
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => VerificationResultScreen(
+          controller: widget.controller,
+          result: reopened.result!,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -69,6 +97,7 @@ class _MainShellState extends State<MainShell> {
           HomeScreen(
             controller: widget.controller,
             onStartScan: _openScanner,
+            onOpenHistoryEntry: _openHistoryEntry,
           ),
           AddressBookScreen(
             controller: widget.controller,

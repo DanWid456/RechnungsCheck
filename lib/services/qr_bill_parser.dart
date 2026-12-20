@@ -1,4 +1,5 @@
 import '../models/payment_qr_data.dart';
+import 'bank_directory_service.dart';
 import 'iban_validator.dart';
 
 class QrParseResult {
@@ -13,7 +14,10 @@ class QrParseResult {
 
 class QrBillParser {
   /// Parst Schweizer QR-Rechnungen (SIX SPC 0200) sowie europäische GiroCodes (EPC BCD).
-  static QrParseResult parse(String rawPayload) {
+  static QrParseResult parse(
+    String rawPayload, {
+    BankDirectoryService? bankDirectory,
+  }) {
     final normalized = rawPayload.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     final lines = normalized.split('\n');
 
@@ -23,18 +27,19 @@ class QrBillParser {
       );
     }
 
+    final directory = bankDirectory ?? BankDirectoryService.instance;
     final header = lines.first.trim();
     if (header == 'SPC') {
-      return _parseSwissQrBill(rawPayload, lines);
+      return _parseSwissQrBill(rawPayload, lines, directory);
     }
     if (header == 'BCD') {
-      return _parseSepaGiroCode(rawPayload, lines);
+      return _parseSepaGiroCode(rawPayload, lines, directory);
     }
 
     if (header.startsWith('http://') || header.startsWith('https://')) {
       return const QrParseResult.failure(
         'Dies ist ein Internet-Link und keine QR-Rechnung. '
-        'Bitte halten Sie die Kamera über den QR-Code mit dem Schweizer Kreuz im Zahlteil.',
+        'Bitte halten Sie die Kamera über den QR-Code im Zahlteil.',
       );
     }
 
@@ -44,7 +49,11 @@ class QrBillParser {
     );
   }
 
-  static QrParseResult _parseSwissQrBill(String rawPayload, List<String> lines) {
+  static QrParseResult _parseSwissQrBill(
+    String rawPayload,
+    List<String> lines,
+    BankDirectoryService directory,
+  ) {
     // SIX Swiss Payment Standards v2.0 verlangt mindestens 31 Zeilen (Index 0..30).
     if (lines.length < 30) {
       return const QrParseResult.failure(
@@ -111,6 +120,8 @@ class QrBillParser {
     final reference = lineAt(28);
     final unstructuredMessage = lineAt(29);
 
+    final bankInfo = directory.lookupOffline(iban);
+
     return QrParseResult.success(
       PaymentQrData(
         format: PaymentQrFormat.swissQrBill,
@@ -128,14 +139,20 @@ class QrBillParser {
         reference: reference,
         unstructuredMessage: unstructuredMessage,
         debtorName: debtorName,
+        bic: bankInfo.bic,
         isQrIban: IbanValidator.isSwissQrIban(iban),
         isIbanChecksumValid: IbanValidator.isValid(iban),
-        detectedBankName: IbanValidator.lookupSwissBankName(iban),
+        detectedBankName: bankInfo.hasBankName ? bankInfo.name : null,
+        bankInfo: bankInfo,
       ),
     );
   }
 
-  static QrParseResult _parseSepaGiroCode(String rawPayload, List<String> lines) {
+  static QrParseResult _parseSepaGiroCode(
+    String rawPayload,
+    List<String> lines,
+    BankDirectoryService directory,
+  ) {
     // EPC069-12: mindestens 7 Zeilen (BCD, Version, Charset, SCT, BIC, Name, IBAN)
     if (lines.length < 7) {
       return const QrParseResult.failure(
@@ -153,7 +170,7 @@ class QrBillParser {
       );
     }
 
-    final bic = lineAt(4);
+    final qrBic = lineAt(4);
     final creditorName = lineAt(5);
     final iban = IbanValidator.normalize(lineAt(6));
 
@@ -181,6 +198,12 @@ class QrBillParser {
     final reference = lineAt(9);
     final unstructuredMessage = lineAt(10).isNotEmpty ? lineAt(10) : lineAt(11);
     final country = iban.length >= 2 ? iban.substring(0, 2) : '';
+    final bankInfo = directory.lookupOffline(iban);
+    final resolvedBic = qrBic.isNotEmpty ? qrBic : bankInfo.bic;
+    final enrichedBankInfo =
+        resolvedBic.isNotEmpty && bankInfo.bic.isEmpty
+            ? bankInfo.copyWith(bic: resolvedBic)
+            : bankInfo;
 
     return QrParseResult.success(
       PaymentQrData(
@@ -194,10 +217,12 @@ class QrBillParser {
         referenceType: reference.isNotEmpty ? 'SCOR' : 'NON',
         reference: reference,
         unstructuredMessage: unstructuredMessage,
-        bic: bic,
+        bic: resolvedBic,
         isQrIban: IbanValidator.isSwissQrIban(iban),
         isIbanChecksumValid: IbanValidator.isValid(iban),
-        detectedBankName: IbanValidator.lookupSwissBankName(iban),
+        detectedBankName:
+            enrichedBankInfo.hasBankName ? enrichedBankInfo.name : null,
+        bankInfo: enrichedBankInfo,
       ),
     );
   }

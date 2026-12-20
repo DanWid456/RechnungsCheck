@@ -241,29 +241,53 @@ class RecipientMatcher {
       );
     }
 
-    final countryIsChOrLi = scanned.creditorCountry == 'CH' ||
-        scanned.creditorCountry == 'LI';
-    if (countryIsChOrLi && !scanned.isSwissOrLiechtensteinIban) {
-      final ibanCountry = IbanValidator.countryName(scanned.iban);
+    final creditorCountry = scanned.creditorCountry.trim().toUpperCase();
+    final ibanCountry = scanned.ibanCountryCode.trim().toUpperCase();
+    final bothInChLiArea = (creditorCountry == 'CH' || creditorCountry == 'LI') &&
+        (ibanCountry == 'CH' || ibanCountry == 'LI');
+
+    if (creditorCountry.isNotEmpty &&
+        ibanCountry.isNotEmpty &&
+        creditorCountry != ibanCountry &&
+        !bothInChLiArea) {
+      final ibanCountryName = IbanValidator.countryName(ibanCountry);
+      final creditorCountryName = IbanValidator.countryName(creditorCountry);
+      final isSwissBill = creditorCountry == 'CH' || creditorCountry == 'LI';
       notices.add(
         SecurityNotice(
           severity: SecurityNoticeSeverity.critical,
-          title: 'Ausländisches Konto bei Schweizer Adresse!',
+          title: isSwissBill
+              ? 'Ausländisches Konto bei Schweizer Adresse!'
+              : 'Konto im Ausland ($ibanCountryName statt $creditorCountryName)!',
           description:
-              'Die Adresse liegt in der Schweiz/Liechtenstein, aber das Konto (${scanned.ibanCountryCode}) '
-              'führt nach $ibanCountry. Das ist ein häufiges Warnsignal für Rechnungsbetrug!',
+              'Die Rechnungsadresse liegt in $creditorCountryName, aber das Konto ($ibanCountry) '
+              'führt zu einer Bank in $ibanCountryName. Das ist ein häufiges Warnsignal für Rechnungsbetrug!',
         ),
       );
     } else if (scanned.format == PaymentQrFormat.swissQrBill &&
-        !scanned.isSwissOrLiechtensteinIban) {
-      final ibanCountry = IbanValidator.countryName(scanned.iban);
+        !scanned.isSwissOrLiechtensteinIban &&
+        ibanCountry.isNotEmpty) {
+      final ibanCountryName = IbanValidator.countryName(ibanCountry);
       notices.add(
         SecurityNotice(
           severity: SecurityNoticeSeverity.warning,
-          title: 'Ausländische IBAN ($ibanCountry)',
+          title: 'Ausländische IBAN ($ibanCountryName)',
           description:
-              'Die Kontonummer gehört nicht zu einer Schweizer oder Liechtensteiner Bank. '
+              'Die Kontonummer gehört zu einer Bank in $ibanCountryName. '
               'Bitte besonders genau prüfen.',
+        ),
+      );
+    }
+
+    final bankInfo = scanned.bankInfo;
+    if (bankInfo != null && bankInfo.isCrossBorderFintech) {
+      notices.add(
+        SecurityNotice(
+          severity: SecurityNoticeSeverity.warning,
+          title: 'Hinweis zur Empfängerbank: ${bankInfo.displayName}',
+          description:
+              'Das Konto liegt bei einer internationalen Online-/Fintech-Bank (${bankInfo.countryName}). '
+              'Prüfen Sie genau, ob Sie diese Bank für «${scanned.creditorName}» wirklich erwarten.',
         ),
       );
     }

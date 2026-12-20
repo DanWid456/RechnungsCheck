@@ -109,9 +109,9 @@ class HelpSettingsScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 const Text(
                   '• Kein Bankzugang und kein E-Banking nötig.\n'
-                  '• Bestätigte Empfänger (Name, Adresse & IBAN) werden automatisch nur lokal auf Ihrem Smartphone gespeichert und können im Adressbuch jederzeit gelöscht werden.\n'
-                  '• Es werden automatisch keine Daten ins Internet gesendet.\n'
-                  '• Nur wenn Sie selbst aktiv auf «Online-Gegenprüfung» tippen, werden ausschliesslich Empfängername und Adresse öffentlich abgefragt (ZEFIX / geo.admin.ch) – niemals Ihre IBAN, Referenz oder der Betrag.',
+                  '• Bestätigte Empfänger (Name, Adresse & IBAN) werden lokal auf Ihrem Smartphone gespeichert und können im Adressbuch jederzeit gelöscht werden.\n'
+                  '• Die Bank-Erkennung (Name, Sitz/Adresse, BIC & Land) arbeitet mit einem integrierten Offline-Bankenverzeichnis für die Schweiz, Liechtenstein, Deutschland, Österreich und 16 weitere europäische Länder.\n'
+                  '• Nur wenn Sie bei einer unbekannten Auslands-Bank aktiv auf «Bank-Ort & Details online abfragen (anonym)» tippen, wird ausschliesslich der Bankcode ohne Kontonummer abgefragt.',
                   style: TextStyle(
                     fontSize: 15,
                     color: AppColors.textPrimary,
@@ -137,10 +137,10 @@ class HelpSettingsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 14),
                   const _TipItem(
-                    icon: Icons.compare,
-                    title: '1. Briefkopf & QR-Code vergleichen',
+                    icon: Icons.account_balance,
+                    title: '1. Empfängerbank & Land genau prüfen',
                     body:
-                        'Steht auf dem Briefkopf «Swisscom» oder Ihre Krankenkasse, muss genau diese Firma auch im geprüften QR-Code erscheinen.',
+                        'Name und Adresse im QR-Code können kopiert sein – die IBAN verrät jedoch die echte Bank und deren Land. Prüfen Sie, ob Bank und Land zur Firma passen.',
                   ),
                   const SizedBox(height: 12),
                   const _TipItem(
@@ -159,9 +159,9 @@ class HelpSettingsScreen extends StatelessWidget {
                   const SizedBox(height: 12),
                   const _TipItem(
                     icon: Icons.public_off,
-                    title: '4. Vorsicht bei ausländischer IBAN',
+                    title: '4. Vorsicht bei ausländischen Banken & Online-Konten',
                     body:
-                        'Eine Schweizer Firma mit Schweizer Adresse nutzt fast immer eine IBAN, die mit CH oder LI beginnt.',
+                        'Weicht das Land der IBAN vom Land der Firma ab (z. B. Konto in Litauen, Belgien oder Grossbritannien bei lokaler Rechnung), ist höchste Vorsicht geboten.',
                   ),
                 ],
               ),
@@ -178,14 +178,14 @@ class HelpSettingsScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Unterstützte QR-Formate',
+                    'Unterstützte QR-Formate & Länder',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    '• Schweizer QR-Rechnungen (CH & LI, SIX-Standard SPC 0200)\n'
-                    '• Europäische GiroCodes (SEPA / EPC-QR-Code)\n'
-                    '• Automatische IBAN-Prüfziffer-Kontrolle (ISO 13616) & Offline-Erkennung vieler Schweizer Banken.',
+                    '• Schweizer QR-Rechnungen (CH & LI, SIX-Standard SPC 0200 inkl. QR-IBAN)\n'
+                    '• Europäische GiroCodes (SEPA / EPC-QR-Code für DE, AT, FR, IT, NL, BE, ES u. v. m.)\n'
+                    '• Automatische IBAN-Prüfziffer-Kontrolle (ISO 13616) & Offline-Bankenverzeichnis für 20 europäische Länder.',
                     style: TextStyle(
                       fontSize: 15,
                       color: AppColors.textSecondary,
