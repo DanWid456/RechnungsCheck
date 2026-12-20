@@ -86,6 +86,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
       widget.result.scannedData,
       note: _noteController.text,
       resolvedBankInfo: _bankInfo,
+      historyEntryId: widget.result.historyEntryId,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -105,6 +106,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
     await widget.controller.confirmKnownRecipient(
       recipient,
       latestData: widget.result.scannedData,
+      historyEntryId: widget.result.historyEntryId,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -156,6 +158,7 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
       existing,
       widget.result.scannedData,
       resolvedBankInfo: _bankInfo,
+      historyEntryId: widget.result.historyEntryId,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -192,6 +195,17 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
           // 1. Kompakter Status-Banner
           _CompactStatusBanner(result: result),
           const SizedBox(height: 10),
+
+          // 1b. Doppelzahlungs-Hinweis direkt unter dem Status-Banner
+          if (result.duplicateBill != null) ...[
+            _DuplicateBillBanner(duplicate: result.duplicateBill!),
+            const SizedBox(height: 10),
+          ] else if (result.isViewingConfirmedEntry) ...[
+            _AlreadyConfirmedInfoBanner(
+              confirmedAt: result.viewingConfirmedAt,
+            ),
+            const SizedBox(height: 10),
+          ],
 
           // 2. Bei IBAN-Alarm: Direkter Vergleich Alt vs. Neu
           if (result.status == VerificationStatus.ibanMismatchAlarm &&
@@ -525,7 +539,17 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
       );
     }
 
-    // FALL B: BEKANNTER EMPFÄNGER
+    // FALL 0: EXAKTE DOPPELTE RECHNUNG ODER BEREITS BESTÄTIGTER EINTRAG AUS «ERFASST»
+    // -> Feld «Kurz-Kontrolle» entfällt komplett, stattdessen klarer «Zurück»-Button.
+    if (result.isExactDuplicate || result.isViewingConfirmedEntry) {
+      return FilledButton.icon(
+        onPressed: () => Navigator.of(context).pop(),
+        icon: const Icon(Icons.arrow_back, size: 24),
+        label: const Text('Zurück'),
+      );
+    }
+
+    // FALL B: BEKANNTER EMPFÄNGER (IBAN & Name stimmen bereits -> nur Betrag prüfen)
     if (result.status == VerificationStatus.verifiedMatch && matched != null) {
       return Card(
         child: Padding(
@@ -544,7 +568,6 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
               const SizedBox(height: 10),
               const _ReviewChecklistBox(
                 items: [
-                  'Name Empfänger ist korrekt?',
                   'Betrag ist korrekt (oder plausibel)?',
                 ],
               ),
@@ -567,6 +590,14 @@ class _VerificationResultScreenState extends State<VerificationResultScreen> {
                 icon: const Icon(Icons.check_circle_outline, size: 26),
                 label: const Text('Rechnung bestätigen'),
               ),
+              if (result.isPossibleRecentDuplicate) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.arrow_back, size: 22),
+                  label: const Text('Zurück'),
+                ),
+              ],
             ],
           ),
         ),
@@ -1366,6 +1397,123 @@ class _ReviewChecklistBox extends StatelessWidget {
             ),
             if (i < items.length - 1) const SizedBox(height: 8),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DuplicateBillBanner extends StatelessWidget {
+  const _DuplicateBillBanner({required this.duplicate});
+
+  final DuplicateBillInfo duplicate;
+
+  @override
+  Widget build(BuildContext context) {
+    final isExact = duplicate.type == DuplicateBillMatchType.exactSameBill;
+    final dateText = formatSwissDateTime(duplicate.previousDate);
+
+    final bgColor = isExact
+        ? AppColors.alarmRedBg
+        : const Color(0xFFFFD600).withValues(alpha: 0.18);
+    final borderColor =
+        isExact ? AppColors.alarmRedBorder : const Color(0xFFD99B00);
+    final titleColor = isExact ? AppColors.alarmRed : const Color(0xFF7A5200);
+    final iconColor = isExact ? AppColors.alarmRed : const Color(0xFFB57C00);
+    final icon = isExact
+        ? Icons.error_outline_rounded
+        : Icons.warning_amber_rounded;
+    final title = isExact
+        ? 'Achtung, diese Rechnung wurde bereits erfasst'
+        : 'Hinweis: Ähnliche Rechnung kürzlich erfasst';
+    final description = isExact
+        ? 'Bereits bestätigt am $dateText. Bitte prüfen Sie, ob Sie diese Rechnung nicht doppelt bezahlen.'
+        : 'Eine Rechnung ohne Referenznummer mit gleicher IBAN und gleichem Betrag '
+            'wurde bereits am $dateText bestätigt (innert der letzten 25 Tage). '
+            'Bitte prüfen Sie, ob es sich um eine Doppelzahlung handelt.';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor, width: isExact ? 2.2 : 2.0),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 32, color: iconColor),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    color: titleColor,
+                    height: 1.25,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  description,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AlreadyConfirmedInfoBanner extends StatelessWidget {
+  const _AlreadyConfirmedInfoBanner({this.confirmedAt});
+
+  final DateTime? confirmedAt;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = confirmedAt != null
+        ? 'Diese Rechnung wurde bereits am ${formatSwissDateTime(confirmedAt!)} bestätigt.'
+        : 'Diese Rechnung wurde bereits bestätigt.';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.verifiedGreenBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.verifiedGreenBorder, width: 1.6),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.check_circle_rounded,
+            size: 22,
+            color: AppColors.verifiedGreen,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppColors.verifiedGreen,
+              ),
+            ),
+          ),
         ],
       ),
     );

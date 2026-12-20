@@ -4,6 +4,7 @@ import '../models/scan_history_entry.dart';
 import '../state/app_controller.dart';
 import '../theme/app_theme.dart';
 import 'address_book_screen.dart';
+import 'captured_bills_screen.dart';
 import 'help_settings_screen.dart';
 import 'home_screen.dart';
 import 'scanner_screen.dart';
@@ -97,6 +98,10 @@ class _MainShellState extends State<MainShell> {
           HomeScreen(
             controller: widget.controller,
             onStartScan: _openScanner,
+          ),
+          CapturedBillsScreen(
+            controller: widget.controller,
+            onStartScan: _openScanner,
             onOpenHistoryEntry: _openHistoryEntry,
           ),
           AddressBookScreen(
@@ -123,6 +128,11 @@ class _MainShellState extends State<MainShell> {
                 icon: Icon(Icons.qr_code_scanner_outlined),
                 selectedIcon: Icon(Icons.qr_code_scanner),
                 label: 'Prüfen',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.receipt_long_outlined),
+                selectedIcon: Icon(Icons.receipt_long),
+                label: 'Erfasst',
               ),
               NavigationDestination(
                 icon: Icon(Icons.contacts_outlined),

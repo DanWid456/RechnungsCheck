@@ -126,5 +126,39 @@ class TestQrSamples {
           '\n'
           'Kundennummer 482910\n',
     ),
+    TestQrSample(
+      title: '5. Schweizer QR-Rechnung mit QRR-Referenz',
+      payload: 'SPC\n'
+          '0200\n'
+          '1\n'
+          'CH4431999123000889012\n'
+          'S\n'
+          'CSS Kranken-Versicherung AG\n'
+          'Tribschenstrasse\n'
+          '21\n'
+          '6002\n'
+          'Luzern\n'
+          'CH\n'
+          '\n'
+          '\n'
+          '\n'
+          '\n'
+          '\n'
+          '\n'
+          '\n'
+          '412.50\n'
+          'CHF\n'
+          'S\n'
+          'Anna Muster\n'
+          'Bahnhofstrasse\n'
+          '12\n'
+          '3001\n'
+          'Bern\n'
+          'CH\n'
+          'QRR\n'
+          '210000000003139471430009017\n'
+          'Prämie Januar\n'
+          'EPD',
+    ),
   ];
 }

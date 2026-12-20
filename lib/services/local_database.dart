@@ -3,12 +3,13 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/scan_history_entry.dart';
 import '../models/trusted_recipient.dart';
+import '../models/verification_result.dart';
 import 'iban_validator.dart';
 import 'recipient_matcher.dart';
 
 class LocalDatabase {
   static const _dbName = 'rechnungs_check.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
 
   static const _recipientsTable = 'trusted_recipients';
   static const _historyTable = 'scan_history';
@@ -49,7 +50,10 @@ class LocalDatabase {
             formatted_amount TEXT NOT NULL,
             status TEXT NOT NULL,
             scanned_at INTEGER NOT NULL,
-            raw_payload TEXT NOT NULL DEFAULT ''
+            raw_payload TEXT NOT NULL DEFAULT '',
+            confirmed_at INTEGER,
+            reference TEXT NOT NULL DEFAULT '',
+            message TEXT NOT NULL DEFAULT ''
           )
         ''');
       },
@@ -57,6 +61,17 @@ class LocalDatabase {
         if (oldVersion < 2) {
           await db.execute(
             "ALTER TABLE $_historyTable ADD COLUMN raw_payload TEXT NOT NULL DEFAULT ''",
+          );
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+            'ALTER TABLE $_historyTable ADD COLUMN confirmed_at INTEGER',
+          );
+          await db.execute(
+            "ALTER TABLE $_historyTable ADD COLUMN reference TEXT NOT NULL DEFAULT ''",
+          );
+          await db.execute(
+            "ALTER TABLE $_historyTable ADD COLUMN message TEXT NOT NULL DEFAULT ''",
           );
         }
       },
@@ -145,7 +160,7 @@ class LocalDatabase {
     );
   }
 
-  Future<List<ScanHistoryEntry>> getRecentHistory({int limit = 20}) async {
+  Future<List<ScanHistoryEntry>> getRecentHistory({int limit = 200}) async {
     final db = await _getDb();
     final rows = await db.query(
       _historyTable,
@@ -155,9 +170,37 @@ class LocalDatabase {
     return rows.map(ScanHistoryEntry.fromMap).toList();
   }
 
-  Future<void> addHistoryEntry(ScanHistoryEntry entry) async {
+  Future<int> addHistoryEntry(ScanHistoryEntry entry) async {
     final db = await _getDb();
-    await db.insert(_historyTable, entry.toMap());
+    return db.insert(_historyTable, entry.toMap());
+  }
+
+  Future<void> updateHistoryEntry(ScanHistoryEntry entry) async {
+    if (entry.id == null) return;
+    final db = await _getDb();
+    await db.update(
+      _historyTable,
+      entry.toMap(),
+      where: 'id = ?',
+      whereArgs: [entry.id],
+    );
+  }
+
+  Future<void> markHistoryEntryConfirmed(
+    int id, {
+    required VerificationStatus status,
+    required DateTime confirmedAt,
+  }) async {
+    final db = await _getDb();
+    await db.update(
+      _historyTable,
+      {
+        'status': status.name,
+        'confirmed_at': confirmedAt.millisecondsSinceEpoch,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 
   Future<void> deleteHistoryEntry(int id) async {
